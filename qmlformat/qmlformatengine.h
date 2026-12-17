@@ -103,6 +103,18 @@ private:
 
     QString normalizeCommentPunctuation(const QString &text) const;
 
+    QString normalizeCommentText(const QString &text) const;
+
+    QString normalizeBlockSegment(const QString &segment,
+                                  int markerLength) const;
+
+    QString normalizeBlockComment(const QString &text) const;
+
+    void hoistTrailingBlockComments(QStringList &lines) const;
+
+    void normalizeStandaloneComments(QStringList &lines,
+                                     const QmlFormatOptions &options) const;
+
     void collapseSingleLineHandlers(QStringList &lines) const;
 
     QVector<QmlUnwrappedLine> reorderLines(

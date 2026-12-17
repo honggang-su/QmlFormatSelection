@@ -28,10 +28,7 @@ build/
 build*/
 out/
 out*/
-repro/build/
-repro/build*/
-repro/ternary_test/build/
-repro/ternary_test/build*/
+repro
 
 # Compiler outputs
 *.o
@@ -93,3 +90,4 @@ desktop.ini
 *~
 *.swp
 *.swo
+/repro

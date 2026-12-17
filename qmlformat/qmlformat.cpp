@@ -129,6 +129,74 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(
         }
     }
 
+    // 判断指定逻辑行是否为 id: 属性行。
+    const auto isIdLineAt = [&](int lineIndex) {
+        if (lineIndex < 0 || lineIndex >= lineResult.lines.size())
+            return false;
+
+        const QmlUnwrappedLine &line = lineResult.lines.at(lineIndex);
+
+        if (line.firstToken < 0
+            || line.firstToken >= lexResult.tokens.size()) {
+            return false;
+        }
+
+        const QmlToken &first = lexResult.tokens.at(line.firstToken);
+
+        return first.kind == QmlTokenKind::Identifier
+            && first.text(source) == QLatin1String("id");
+    };
+
+    // 独占一行的 '}'，用于判断 id 行下方是否还有实质代码。
+    const auto isStandaloneCloseBraceAt = [&](int lineIndex) {
+        if (lineIndex < 0 || lineIndex >= lineResult.lines.size())
+            return false;
+
+        const QmlUnwrappedLine &line = lineResult.lines.at(lineIndex);
+
+        return line.firstToken >= 0
+            && line.firstToken == line.lastToken
+            && lexResult.tokens.at(line.firstToken).kind
+                   == QmlTokenKind::RightBrace;
+    };
+
+    // 独立行首注释行（首个 token 就是 // 或 /* 注释）。
+    const auto isCommentLineAt = [&](int lineIndex) {
+        if (lineIndex < 0 || lineIndex >= lineResult.lines.size())
+            return false;
+
+        const QmlUnwrappedLine &line = lineResult.lines.at(lineIndex);
+
+        return line.firstToken >= 0
+            && line.firstToken < lexResult.tokens.size()
+            && lexResult.tokens.at(line.firstToken).kind
+                   == QmlTokenKind::Comment;
+    };
+
+    const auto rebuildSelectedLines = [&]() {
+        selectedLineResult.lines.clear();
+
+        for (int i = firstLine; i <= lastLine; ++i)
+            selectedLineResult.lines.append(lineResult.lines.at(i));
+    };
+
+    // id 行与下方代码行之间固定 1 个空行：
+    // 引擎只在 id 与后续逻辑行同时进入选区时才补空行，因此这里把相邻代码行
+    // 纳入选区。若下方是独占 '}'（块结束）则不加空行，保持原状。
+    if (isIdLineAt(lastLine)
+        && lastLine + 1 < lineResult.lines.size()
+        && !isStandaloneCloseBraceAt(lastLine + 1)) {
+        ++lastLine;
+        rebuildSelectedLines();
+    }
+
+    // 格式化行上方紧邻 id 行时，把 id 行纳入选区，
+    // 由引擎在 id 行后补 1 个空行与下方内容隔开。
+    if (firstLine > 0 && isIdLineAt(firstLine - 1)) {
+        --firstLine;
+        rebuildSelectedLines();
+    }
+
     // 选区触及文件开头的 import 段时，扩展到覆盖整个 import 段。
     // 否则只选一行 import 看不到分块空行的效果。
     const auto isImportLine = [&](int lineIndex) {
@@ -378,6 +446,60 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(
             selectedLineResult.lines.append(lineResult.lines.at(i));
     }
 
+    // 分号会把一个物理行拆成多个逻辑行。选区首尾只覆盖到某个逻辑行时，
+    // 替换范围按物理行计算会把同一物理行上的兄弟逻辑行纳入却未格式化，
+    // 导致内容被吞（如 "width: 1280; height: 800" 只纳入 width 时丢失 height）。
+    // 因此把选区首尾扩展到所在物理行的全部逻辑行。
+    {
+        if (lastLine + 1 < lineResult.lines.size()) {
+            const int physicalEnd = source.indexOf(
+                QLatin1Char('\n'),
+                lineResult.lines.at(lastLine).endOffset);
+
+            if (physicalEnd >= 0) {
+                while (lastLine + 1 < lineResult.lines.size()
+                       && lineResult.lines.at(lastLine + 1).startOffset
+                              <= physicalEnd) {
+                    ++lastLine;
+                }
+            }
+        }
+
+        if (firstLine > 0) {
+            const int prevPhysicalStart =
+                lineResult.lines.at(firstLine).startOffset;
+
+            int p = prevPhysicalStart - 1;
+            while (p >= 0 && source.at(p) != QLatin1Char('\n'))
+                --p;
+            const int physicalStart = p + 1;
+
+            while (firstLine > 0
+                   && lineResult.lines.at(firstLine - 1).endOffset
+                          > physicalStart) {
+                --firstLine;
+            }
+        }
+
+        selectedLineResult.lines.clear();
+        for (int i = firstLine; i <= lastLine; ++i)
+            selectedLineResult.lines.append(lineResult.lines.at(i));
+    }
+
+    // 行首注释格式化：把选区向上/下扩展到覆盖整段连续的行首注释行，
+    // 这样多行注释（≥3 行）才能被整体识别并转成块注释，不会只处理其中一行。
+    if (isCommentLineAt(firstLine) || isCommentLineAt(lastLine)) {
+        while (firstLine > 0 && isCommentLineAt(firstLine - 1))
+            --firstLine;
+
+        while (lastLine + 1 < lineResult.lines.size()
+               && isCommentLineAt(lastLine + 1)) {
+            ++lastLine;
+        }
+
+        rebuildSelectedLines();
+    }
+
     if (selectedLineResult.lines.isEmpty()) {
         qDebug() << "QmlFormat: no lines in selection";
         return edits;
@@ -433,20 +555,6 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(
     // 选区最后一行是 id 行时，把范围延伸到下一逻辑行行首（或文件末尾），
     // 让 id 行下已有空行进入替换范围，由 engine 统一规范为 1 行，
     // 避免反复格式化时空行无限叠加。
-    const auto isIdLineAt = [&](int lineIndex) {
-        const QmlUnwrappedLine &line = lineResult.lines.at(lineIndex);
-
-        if (line.firstToken < 0
-            || line.firstToken >= lexResult.tokens.size()) {
-            return false;
-        }
-
-        const QmlToken &first = lexResult.tokens.at(line.firstToken);
-
-        return first.kind == QmlTokenKind::Identifier
-            && first.text(source) == QLatin1String("id");
-    };
-
     if (isIdLineAt(lastLine)) {
         if (lastLine + 1 < lineResult.lines.size()) {
             const int nextStart =
@@ -552,6 +660,17 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(
                        == QmlTokenKind::RightBrace;
         };
 
+        // 独立注释行（其首个 token 就是注释）。注释紧贴它所描述的对象，
+        // 不能被当成普通 Item 边界而在其与下方 Item 之间插入空行。
+        const auto isStandaloneCommentLine = [&](int lineIndex) {
+            const QmlUnwrappedLine &ln = lineResult.lines.at(lineIndex);
+
+            return ln.firstToken >= 0
+                && ln.firstToken < lexResult.tokens.size()
+                && lexResult.tokens.at(ln.firstToken).kind
+                       == QmlTokenKind::Comment;
+        };
+
         const auto hasBlankLineBetween = [&](int endOffset, int startOffset) {
             int newlines = 0;
 
@@ -566,6 +685,7 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(
         // 下方紧邻 Item 声明且无空行 → 末尾补一个空行。
         if (lastLine + 1 < lineResult.lines.size()
             && isItemDeclaration(lastLine + 1)
+            && !isStandaloneCommentLine(lastLine)
             && !hasBlankLineBetween(
                    lineResult.lines.at(lastLine).endOffset,
                    lineResult.lines.at(lastLine + 1).startOffset)) {
@@ -602,6 +722,39 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(
                    lineResult.lines.at(firstLine - 1).endOffset,
                    lineResult.lines.at(firstLine).startOffset)) {
             formattedSegment.prepend(newline);
+        }
+
+        // 选区首行是行首注释、上方紧邻代码行（非块首 '{' 结尾）且无空行时，
+        // 开头补一个空行与上方代码隔开。
+        if (firstLine > 0
+            && isStandaloneCommentLine(firstLine)) {
+            const QmlUnwrappedLine &prev =
+                lineResult.lines.at(firstLine - 1);
+
+            bool prevEndsWithBrace = false;
+
+            for (int t = prev.lastToken;
+                 t >= prev.firstToken && t >= 0; --t) {
+                if (t >= lexResult.tokens.size())
+                    continue;
+
+                const QmlTokenKind kind = lexResult.tokens.at(t).kind;
+
+                if (kind == QmlTokenKind::Newline
+                    || kind == QmlTokenKind::Comment) {
+                    continue;
+                }
+
+                prevEndsWithBrace = (kind == QmlTokenKind::LeftBrace);
+                break;
+            }
+
+            if (!prevEndsWithBrace
+                && !hasBlankLineBetween(
+                       prev.endOffset,
+                       lineResult.lines.at(firstLine).startOffset)) {
+                formattedSegment.prepend(newline);
+            }
         }
     }
 
