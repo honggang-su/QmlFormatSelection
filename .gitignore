@@ -1,0 +1,95 @@
+# Qt Creator / IDE user & clangd cache
+*.user
+*.user.*
+.qtcreator/
+
+# Codegraph local index
+.codegraph/
+
+# DSH sandbox ACL recovery artifacts
+.acl-recovery/
+
+# CMake / Ninja build artifacts
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+cmake_install.cmake
+build.ninja
+.ninja_deps
+.ninja_log
+compile_commands.json
+CTestTestfile.cmake
+Testing/
+install_manifest.txt
+CMakeUserPresets.json
+
+# Local build directories (repro / scratch builds)
+build/
+build*/
+out/
+out*/
+repro/build/
+repro/build*/
+repro/ternary_test/build/
+repro/ternary_test/build*/
+
+# Compiler outputs
+*.o
+*.obj
+*.exe
+*.dll
+*.lib
+*.a
+*.so
+*.ilk
+*.pdb
+*.exp
+*.idb
+*.res
+*.tlog
+*.manifest
+
+# MSVC / CMake scratch
+*.VC.db
+*.VC.opendb
+*.suo
+*.sdf
+*.opensdf
+*.aps
+*.ncb
+*.pch
+*.gch
+*.d
+*.dd
+
+# Qt generated / moc / rcc / uic
+moc_*.cpp
+moc_*.h
+qrc_*.cpp
+ui_*.h
+*.moc
+*.qm
+*.ts
+
+# Vendored upstream source trees (reference copies, not project code)
+llvm-clang-src/
+qmlformat-src/
+clang-format-src/
+
+# Scratch reproduction / diagnostic output files
+repro/*.qml
+repro/*.txt
+!repro/CMakeLists.txt
+repro/ternary_test/cases*.qml
+repro/ternary_test/o*.qml
+repro/ternary_test/out*.qml
+repro/ternary_test/*.txt
+!repro/ternary_test/CMakeLists.txt
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*~
+*.swp
+*.swo

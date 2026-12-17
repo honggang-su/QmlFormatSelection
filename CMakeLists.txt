@@ -62,6 +62,7 @@ target_sources(QmlFormatSelection
         qmlformat/qmltokenparser.cpp
         qmlformat/qmlunwrappedlinebuilder.h qmlformat/qmlunwrappedlinebuilder.cpp
         qmlformat/qmlformatengine.h qmlformat/qmlformatengine.cpp
+        StressTest.qml
 )
 
 target_include_directories(QmlFormatSelection PRIVATE

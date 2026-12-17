@@ -1,0 +1,56 @@
+import QtQuick    2.15
+import QtQuick.Controls 2.15
+import "qml/qml/plugin/keyboard"
+
+Item {
+id: root
+width:    1280    ;    height: 800
+    visible: true
+property bool screenFlip:false
+    property int    count :    0
+    readonly property string t2: qsTr("压力  测试")
+
+anchors   {   fill: parent; margins: 8    }
+
+    Component.onCompleted:{
+    console.log("start")
+        init()
+}
+
+    function init( ) {
+var a=1;b=2; c = a+b
+        var hex = 0xFF; var bin = 0b1010; var oct=0o77; var f = 1.5e-3; var big = 10;
+        const ssdfsd = 1; let sfasd =1;
+        var arr = [1,  2,3,
+      4,5]
+        var obj = {x:1,y:2, z: 3}
+        var re = /ab+c/gi
+        var tpl = `hello ${name} world`
+          if (a>b) { console.log("gt")
+    } else if (a==b) {
+    console.log("eq") } else { console.log("lt") }
+        for (var i=0;i<10;i++){count+=i}
+        while(count>100){count--}
+        switch(count) {
+    case 0:
+    console.log("zero"); break
+         default:
+break
+        }
+        var fn = (x)=> { return x * 2 }
+    }
+
+    onScreenFlipChanged: {
+if (screenFlip) rotation = 180
+        else rotation = 0
+    }
+
+    Rectangle{ id:box; width:100;height:100;color:"red" }
+
+    Text {
+        text: screenFlip ? "翻转" : "正常"
+        // 这是一行注释
+        /* 这是
+           块注释 */
+    }
+}
