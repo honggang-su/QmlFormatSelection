@@ -49,24 +49,24 @@ add_qtc_plugin(QmlFormatSelection
         .github/workflows/build_cmake.yml
         .github/workflows/README.md
         README.md
-        qmlformatselection.cpp
-        qmlformatselectionconstants.h
-        qmlformatselectiontr.h
+        src/qmlformatselection.cpp
+        src/qmlformatselectionconstants.h
+        src/qmlformatselectiontr.h
 )
 
 target_sources(QmlFormatSelection
     PRIVATE
-        qmlformat/qmlformat.h qmlformat/qmlformat.cpp
-        qmlformat/qmllexer.h qmlformat/qmllexer.cpp
-        qmlformat/qmltokenparser.h
-        qmlformat/qmltokenparser.cpp
-        qmlformat/qmlunwrappedlinebuilder.h qmlformat/qmlunwrappedlinebuilder.cpp
-        qmlformat/qmlformatengine.h qmlformat/qmlformatengine.cpp
-        StressTest.qml
+        src/qmlformat/qmlformat.h src/qmlformat/qmlformat.cpp
+        src/qmlformat/qmllexer.h src/qmlformat/qmllexer.cpp
+        src/qmlformat/qmltokenparser.h
+        src/qmlformat/qmltokenparser.cpp
+        src/qmlformat/qmlunwrappedlinebuilder.h src/qmlformat/qmlunwrappedlinebuilder.cpp
+        src/qmlformat/qmlformatengine.h src/qmlformat/qmlformatengine.cpp
+        src/StressTest.qml
 )
 
 target_include_directories(QmlFormatSelection PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/qmlformat
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/qmlformat
 )
 
 # Enable the Run button in Qt Creator
