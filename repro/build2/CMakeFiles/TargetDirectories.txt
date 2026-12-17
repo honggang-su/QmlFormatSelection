@@ -1,0 +1,4 @@
+F:/Project/plugins/QmlFormatSelection/repro/build2/CMakeFiles/QfsRepro.dir
+F:/Project/plugins/QmlFormatSelection/repro/build2/CMakeFiles/QfsTokens.dir
+F:/Project/plugins/QmlFormatSelection/repro/build2/CMakeFiles/edit_cache.dir
+F:/Project/plugins/QmlFormatSelection/repro/build2/CMakeFiles/rebuild_cache.dir

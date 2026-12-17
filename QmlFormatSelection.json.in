@@ -1,0 +1,14 @@
+{
+    "Id" : "qmlformatselection",
+    "Name" : "QmlFormatSelection",
+    "Version" : "0.0.1",
+    "CompatVersion" : "0.0.1",
+    "Vendor" : "Personal",
+    "VendorId" : "personal",
+    "Copyright" : "Copyright (C) 2026",
+    "License" : "MIT",
+    "Description" : "Format selected QML code",
+    "Url" : "https://www.personal.com",
+    "DocumentationUrl" : "",
+    ${IDE_PLUGIN_DEPENDENCIES}
+}

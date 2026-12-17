@@ -1,0 +1,4 @@
+set(__QT_DEPLOY_TARGETS "QfsRepro")
+set(__QT_DEPLOY_TARGET_QfsRepro_FILE "F:/Project/plugins/QmlFormatSelection/repro/build/QfsRepro.exe")
+set(__QT_DEPLOY_TARGET_QfsRepro_TYPE EXECUTABLE)
+set(__QT_DEPLOY_TARGET_QfsRepro_RUNTIME_DLLS "D:/Qt/Qt5.15.2/Tools/QtCreator/bin/QmlJS.dll;D:/Qt/Qt5.15.2/Tools/QtCreator/bin/CPlusPlus.dll;D:/Qt/Qt5.15.2/Tools/QtCreator/bin/LanguageUtils.dll;D:/Qt/Qt5.15.2/Tools/QtCreator/bin/ExtensionSystem.dll;D:/Qt/Qt5.15.2/Tools/QtCreator/bin/Utils.dll;D:/Qt/Qt5.15.2/6.12.1/msvc2022_64/bin/Qt6PrintSupportd.dll;D:/Qt/Qt5.15.2/6.12.1/msvc2022_64/bin/Qt6Widgetsd.dll;D:/Qt/Qt5.15.2/6.12.1/msvc2022_64/bin/Qt6TaskTreed.dll;D:/Qt/Qt5.15.2/6.12.1/msvc2022_64/bin/Qt6Concurrentd.dll;D:/Qt/Qt5.15.2/6.12.1/msvc2022_64/bin/Qt6Networkd.dll;D:/Qt/Qt5.15.2/6.12.1/msvc2022_64/bin/Qt6Sqld.dll;D:/Qt/Qt5.15.2/Tools/QtCreator/bin/Nanotrace.dll;D:/Qt/Qt5.15.2/6.12.1/msvc2022_64/bin/Qt6Guid.dll;D:/Qt/Qt5.15.2/6.12.1/msvc2022_64/bin/Qt6Cored.dll")
