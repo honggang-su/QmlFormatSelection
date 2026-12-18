@@ -12,6 +12,235 @@ constexpr int ImportBlockLibrary = 0;
 constexpr int ImportBlockCpp = 1;
 constexpr int ImportBlockProjectQml = 2;
 
+// 连续同构单行 Item 的对齐产物（纯局部数据，不改动公共结构体）.
+struct HomogeneousItemAlignment
+{
+    QVector<qint32> mPresetLines;
+    QVector<QString> mPresetTexts;
+    QVector<qint32> mSkipLines;
+};
+
+// 把属性逻辑行提取为 "name: value;" 文本.
+QString homogeneousFieldText(
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& prop)
+{
+    if (prop.mFirstToken < 0 || prop.mFirstToken >= tokens.size())
+        return QString();
+
+    if (tokens.at(prop.mFirstToken).mKind != QML_TOKEN_IDENTIFIER)
+        return QString();
+
+    int colon = -1;
+
+    for (int i = prop.mFirstToken;
+         i <= prop.mLastToken && i < tokens.size(); ++i) {
+
+        if (tokens.at(i).mKind == QML_TOKEN_COLON) {
+            colon = i;
+            break;
+        }
+    }
+
+    if (colon < 0 || colon + 1 > prop.mLastToken
+        || colon >= tokens.size()) {
+        return QString();
+    }
+
+    int endToken = prop.mLastToken;
+
+    if (endToken < tokens.size()
+        && tokens.at(endToken).mKind == QML_TOKEN_SEMICOLON) {
+        --endToken;
+    }
+
+    if (endToken < colon + 1 || endToken >= tokens.size())
+        return QString();
+
+    const int start = tokens.at(colon + 1).mOffset;
+    const QmlToken& last = tokens.at(endToken);
+    const int end = last.mOffset + last.mLength;
+
+    if (start < 0 || end < start || end > source.size())
+        return QString();
+
+    return tokens.at(prop.mFirstToken).text(source)
+        + QLatin1String(": ") + source.mid(start, end - start).trimmed()
+        + QLatin1Char(';');
+}
+
+// 识别连续同构的单行 Item，生成按属性列对齐的单行文本索引.
+HomogeneousItemAlignment buildHomogeneousItemAlignment(
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QVector<QmlUnwrappedLine>& lines,
+    qint32 indentWidth)
+{
+    struct SingleLineItem
+    {
+        int mStart = 0;
+        int mEnd = 0;
+        QString mType;
+        QVector<QString> mFields;
+        qint32 mIndent = 0;
+    };
+
+    const auto parseItem = [&](int start, SingleLineItem& out) {
+        if (start >= lines.size())
+            return false;
+
+        const QmlUnwrappedLine& head = lines.at(start);
+
+        if (head.mFirstToken < 0 || head.mLastToken < head.mFirstToken
+            || head.mLastToken >= tokens.size()) {
+            return false;
+        }
+
+        const QmlToken& first = tokens.at(head.mFirstToken);
+
+        if (first.mKind != QML_TOKEN_IDENTIFIER)
+            return false;
+
+        const QString type = first.text(source);
+
+        if (type.isEmpty() || !type.at(0).isUpper())
+            return false;
+
+        if (tokens.at(head.mLastToken).mKind != QML_TOKEN_LEFT_BRACE)
+            return false;
+
+        const int physicalEnd = source.indexOf(QLatin1Char('\n'), head.mEndOffset);
+
+        if (physicalEnd < 0)
+            return false;
+
+        int end = start + 1;
+
+        while (end < lines.size() && lines.at(end).mStartOffset <= physicalEnd)
+            ++end;
+
+        if (end - start < 3)
+            return false;
+
+        const QmlUnwrappedLine& tail = lines.at(end - 1);
+
+        if (tail.mFirstToken < 0 || tail.mLastToken >= tokens.size()
+            || tail.mFirstToken != tail.mLastToken
+            || tokens.at(tail.mFirstToken).mKind != QML_TOKEN_RIGHT_BRACE) {
+            return false;
+        }
+
+        out.mStart = start;
+        out.mEnd = end;
+        out.mType = type;
+        out.mIndent = head.mIndentLevel;
+
+        for (int k = start + 1; k < end - 1; ++k) {
+            const QString field =
+                homogeneousFieldText(source, tokens, lines.at(k));
+
+            if (field.isEmpty())
+                return false;
+
+            out.mFields.append(field);
+        }
+
+        return !out.mFields.isEmpty();
+    };
+
+    HomogeneousItemAlignment result;
+    int i = 0;
+
+    while (i < lines.size()) {
+        SingleLineItem first;
+
+        if (!parseItem(i, first)) {
+            ++i;
+            continue;
+        }
+
+        QVector<SingleLineItem> group;
+        group.append(first);
+        int next = first.mEnd;
+
+        while (true) {
+            SingleLineItem item;
+
+            if (!parseItem(next, item))
+                break;
+
+            if (item.mType != first.mType
+                || item.mFields.size() != first.mFields.size()) {
+                break;
+            }
+
+            bool sameNames = true;
+
+            for (int c = 0; c < first.mFields.size(); ++c) {
+                const QString left = first.mFields.at(c).section(QLatin1Char(':'), 0, 0);
+                const QString right = item.mFields.at(c).section(QLatin1Char(':'), 0, 0);
+
+                if (left != right) {
+                    sameNames = false;
+                    break;
+                }
+            }
+
+            if (!sameNames)
+                break;
+
+            group.append(item);
+            next = item.mEnd;
+        }
+
+        if (group.size() >= 2) {
+            QVector<int> widths(first.mFields.size(), 0);
+
+            for (const SingleLineItem& item : group) {
+                for (int c = 0; c < item.mFields.size(); ++c)
+                    widths[c] = qMax(widths[c], item.mFields.at(c).size());
+            }
+
+            for (const SingleLineItem& item : group) {
+                const int width = qMax(0, int(item.mIndent) * int(indentWidth));
+                QString text(width, QLatin1Char(' '));
+
+                text += item.mType + QLatin1String(" { ");
+
+                for (int c = 0; c < item.mFields.size(); ++c) {
+                    const QString& field = item.mFields.at(c);
+
+                    // 花括号内最后一个元素不加分号；列宽仍按含分号计算，
+                    // 保证前面各列对齐不受影响.
+                    if (c + 1 == item.mFields.size()
+                        && field.endsWith(QLatin1Char(';'))) {
+                        text += field.chopped(1);
+                    } else {
+                        text += field;
+                    }
+
+                    if (c + 1 < item.mFields.size())
+                        text += QString(qMax(1, widths[c] - field.size() + 1),
+                                        QLatin1Char(' '));
+                }
+
+                text += QLatin1String(" }");
+
+                result.mPresetLines.append(item.mStart);
+                result.mPresetTexts.append(text);
+
+                for (int k = item.mStart + 1; k < item.mEnd; ++k)
+                    result.mSkipLines.append(k);
+            }
+        }
+
+        i = group.last().mEnd;
+    }
+
+    return result;
+}
+
 // 统计一行内尚未闭合的三目 '?' 数量.
 int pendingTernaryCount(
     const QString& source,
@@ -1042,7 +1271,22 @@ QmlFormatResult QmlFormatEngine::format(
     const QVector<QmlUnwrappedLine> orderedLines =
         reorderLines(source, tokens, bodyLines);
 
+    // 同构单行 Item 的对齐产物仅保存在局部变量，QmlUnwrappedLine 不受影响.
+    const HomogeneousItemAlignment alignment =
+        buildHomogeneousItemAlignment(source, tokens, orderedLines,
+                                      options.mIndentWidth);
+
     for (int i = 0; i < orderedLines.size(); ++i) {
+        if (alignment.mSkipLines.contains(i))
+            continue;
+
+        const int presetIndex = alignment.mPresetLines.indexOf(i);
+
+        if (presetIndex >= 0) {
+            formattedLines.append(alignment.mPresetTexts.at(presetIndex));
+            continue;
+        }
+
         const QmlUnwrappedLine& line = orderedLines.at(i);
         QString lineText =
             extractLineText(source, tokens, line);
@@ -1297,9 +1541,23 @@ QmlFormatResult QmlFormatEngine::format(
             && tokens.at(line.mFirstToken).mKind == QML_TOKEN_IDENTIFIER
             && tokens.at(line.mFirstToken).text(source) == QLatin1String("id");
 
-        // 固定补一个空条目, join 后 id 行下恰好一个空行;
+        // 下一逻辑行是独占 '}' 时说明 id 是块内最后一项, 空行会落到 '}' 前面.
+        bool nextIsCloseBrace = false;
+
+        if (i + 1 < orderedLines.size()) {
+            const QmlUnwrappedLine& nextLine = orderedLines.at(i + 1);
+
+            nextIsCloseBrace =
+                nextLine.mFirstToken >= 0
+                && nextLine.mFirstToken == nextLine.mLastToken
+                && nextLine.mFirstToken < tokens.size()
+                && tokens.at(nextLine.mFirstToken).mKind
+                       == QML_TOKEN_RIGHT_BRACE;
+        }
+
+        // 仅当下方还有实质代码行时补空行, join 后 id 行下恰好一个空行;
         // 原空行由 qmlformat.cpp 的 rangeEnd 延伸纳入替换后被覆盖, 不会叠加.
-        if (isIdLine)
+        if (isIdLine && i + 1 < orderedLines.size() && !nextIsCloseBrace)
             formattedLines.append(QString());
 
         // 最后一个 property 声明与下方代码之间空一行.
@@ -3005,11 +3263,9 @@ QString QmlFormatEngine::normalizeBraceLine(
     if (!tail.isEmpty())
         result += QLatin1Char(' ') + tail;
 
-    // '}' 紧贴前一个 token.
-    while (result.endsWith(QLatin1String(" }"))) {
-        result.chop(2);
-        result += QLatin1Char('}');
-    }
+    // 空对象 '{}' 保持贴附; 其余 '}' 前与代码之间保留 1 空格.
+    if (result.endsWith(QLatin1String("{ }")))
+        result.chop(1);
 
     return result;
 }

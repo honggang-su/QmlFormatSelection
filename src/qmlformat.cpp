@@ -152,12 +152,116 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
         }
     };
 
+    // 下一逻辑行是同一物理行上的内联块首行时（如 "ListElement {Text: ...}"
+    // 被拆成 '{' / 'Text:' / '}' 三个逻辑行），不能把它纳入 id 选区：
+    // 同物理行的其余逻辑行会被一起卷入，重新渲染时展开成多行块。
+    const auto startsInlineBlockOnSamePhysicalLine = [&](int lineIndex) {
+        if (lineIndex < 0 || lineIndex >= lineResult.mLines.size()) {
+            return false;
+        }
+
+        const QmlUnwrappedLine& ln = lineResult.mLines.at(lineIndex);
+
+        if (ln.mFirstToken < 0 || ln.mLastToken < 0 || ln.mLastToken >= lexResult.mTokens.size()) {
+            return false;
+        }
+
+        if (lexResult.mTokens.at(ln.mLastToken).mKind != QML_TOKEN_LEFT_BRACE) {
+            return false;
+        }
+
+        const int physicalEnd = source.indexOf(QLatin1Char('\n'), ln.mEndOffset);
+
+        return physicalEnd >= 0 && lineIndex + 1 < lineResult.mLines.size()
+            && lineResult.mLines.at(lineIndex + 1).mStartOffset <= physicalEnd;
+    };
+
+    // 单行 Item 的形状：声明行 '{' 收尾，属性行与 '}' 都在同一物理行。
+    struct SingleItemShape
+    {
+        int mHead = -1;
+        int mEnd = -1;
+        QString mType;
+        QStringList mFields;
+    };
+
+    const auto parseSingleItemAt = [&](int headIndex) {
+        SingleItemShape shape;
+
+        if (headIndex < 0 || headIndex >= lineResult.mLines.size())
+            return shape;
+
+        const QmlUnwrappedLine& head = lineResult.mLines.at(headIndex);
+
+        if (head.mFirstToken < 0 || head.mLastToken < head.mFirstToken
+            || head.mLastToken >= lexResult.mTokens.size()) {
+            return shape;
+        }
+
+        const QmlToken& first = lexResult.mTokens.at(head.mFirstToken);
+
+        if (first.mKind != QML_TOKEN_IDENTIFIER)
+            return shape;
+
+        const QString type = first.text(source);
+
+        if (type.isEmpty() || !type.at(0).isUpper())
+            return shape;
+
+        if (lexResult.mTokens.at(head.mLastToken).mKind != QML_TOKEN_LEFT_BRACE)
+            return shape;
+
+        const int physicalEnd = source.indexOf(QLatin1Char('\n'), head.mEndOffset);
+
+        if (physicalEnd < 0)
+            return shape;
+
+        int end = headIndex + 1;
+
+        while (end < lineResult.mLines.size() && lineResult.mLines.at(end).mStartOffset <= physicalEnd)
+            ++end;
+
+        if (end - headIndex < 3)
+            return shape;
+
+        const QmlUnwrappedLine& tail = lineResult.mLines.at(end - 1);
+
+        if (tail.mFirstToken < 0 || tail.mLastToken >= lexResult.mTokens.size()
+            || tail.mFirstToken != tail.mLastToken
+            || lexResult.mTokens.at(tail.mFirstToken).mKind != QML_TOKEN_RIGHT_BRACE) {
+            return shape;
+        }
+
+        shape.mHead = headIndex;
+        shape.mEnd = end - 1;
+        shape.mType = type;
+
+        for (int k = headIndex + 1; k < end - 1; ++k) {
+            const QmlUnwrappedLine& prop = lineResult.mLines.at(k);
+
+            if (prop.mFirstToken < 0 || prop.mFirstToken + 1 > prop.mLastToken
+                || prop.mLastToken >= lexResult.mTokens.size()) {
+                return SingleItemShape();
+            }
+
+            if (lexResult.mTokens.at(prop.mFirstToken).mKind != QML_TOKEN_IDENTIFIER
+                || lexResult.mTokens.at(prop.mFirstToken + 1).mKind != QML_TOKEN_COLON) {
+                return SingleItemShape();
+            }
+
+            shape.mFields.append(lexResult.mTokens.at(prop.mFirstToken).text(source));
+        }
+
+        return shape;
+    };
+
     /**
      * id 行与下方代码行之间固定 1 个空行：
      * 引擎只在 id 与后续逻辑行同时进入选区时才补空行，因此这里把相邻代码行
      * 纳入选区。若下方是独占 '}'（块结束）则不加空行，保持原状。
      */
-    if (isIdLineAt(lastLine) && lastLine + 1 < lineResult.mLines.size() && !isStandaloneCloseBraceAt(lastLine + 1)) {
+    if (isIdLineAt(lastLine) && lastLine + 1 < lineResult.mLines.size() && !isStandaloneCloseBraceAt(lastLine + 1)
+        && !startsInlineBlockOnSamePhysicalLine(lastLine + 1)) {
         ++lastLine;
         rebuildSelectedLines();
     }
@@ -524,6 +628,76 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
         rebuildSelectedLines();
     }
 
+    /**
+     * 光标落在单行 Item 上时，自动向上/下探测连续的同构 Item
+     * （同类型、同属性名序列），把整组纳入选区，使引擎能生成对齐后的单行。
+     * 上下都不存在相同 Item 时不扩展，该孤立 Item 走普通流程展开成多行块。
+     */
+    {
+        int anchorHead = -1;
+        SingleItemShape anchor;
+
+        for (int h = 0; h <= lastLine; ++h) {
+            const SingleItemShape shape = parseSingleItemAt(h);
+
+            if (shape.mHead < 0)
+                continue;
+
+            if (shape.mHead <= lastLine && shape.mEnd >= firstLine) {
+                anchorHead = h;
+                anchor = shape;
+                break;
+            }
+        }
+
+        if (anchorHead >= 0) {
+            int groupFirstHead = anchorHead;
+            int groupLastEnd = anchor.mEnd;
+
+            // 向下合并紧邻且同构的 Item.
+            int cursor = anchor.mEnd;
+
+            while (cursor + 1 < lineResult.mLines.size()) {
+                const SingleItemShape next = parseSingleItemAt(cursor + 1);
+
+                if (next.mHead < 0 || next.mHead != cursor + 1
+                    || next.mType != anchor.mType || next.mFields != anchor.mFields) {
+                    break;
+                }
+
+                cursor = next.mEnd;
+                groupLastEnd = next.mEnd;
+            }
+
+            // 向上合并紧邻且同构的 Item.
+            while (groupFirstHead > 0) {
+                int prevHead = -1;
+                SingleItemShape prev;
+
+                for (int h = 0; h < groupFirstHead; ++h) {
+                    const SingleItemShape shape = parseSingleItemAt(h);
+
+                    if (shape.mHead >= 0 && shape.mEnd == groupFirstHead - 1) {
+                        prevHead = h;
+                        prev = shape;
+                        break;
+                    }
+                }
+
+                if (prevHead < 0 || prev.mType != anchor.mType
+                    || prev.mFields != anchor.mFields) {
+                    break;
+                }
+
+                groupFirstHead = prevHead;
+            }
+
+            firstLine = qMin(firstLine, groupFirstHead);
+            lastLine = qMax(lastLine, groupLastEnd);
+            rebuildSelectedLines();
+        }
+    }
+
     if (selectedLineResult.mLines.isEmpty()) {
         qDebug() << "QmlFormat: no lines in selection";
 
@@ -579,7 +753,7 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
      * 让 id 行下已有空行进入替换范围，由 engine 统一规范为 1 行，
      * 避免反复格式化时空行无限叠加。
      */
-    if (isIdLineAt(lastLine)) {
+    if (isIdLineAt(lastLine) && !startsInlineBlockOnSamePhysicalLine(lastLine + 1)) {
         if (lastLine + 1 < lineResult.mLines.size()) {
             const int nextStart = lineResult.mLines.at(lastLine + 1).mStartOffset;
 
@@ -693,7 +867,13 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
         };
 
         // 下方紧邻 Item 声明且无空行 → 末尾补一个空行。
+        // 排除同构单行 Item 组内部相邻成员：它们属于同一数组，不应互相隔开。
+        const bool nextIsSameSingleItem =
+            lastLine + 1 < lineResult.mLines.size()
+            && parseSingleItemAt(lastLine + 1).mHead == lastLine + 1;
+
         if (lastLine + 1 < lineResult.mLines.size() && isItemDeclaration(lastLine + 1) && !isStandaloneCommentLine(lastLine)
+            && !nextIsSameSingleItem
             && !hasBlankLineBetween(lineResult.mLines.at(lastLine).mEndOffset, lineResult.mLines.at(lastLine + 1).mStartOffset)) {
             formattedSegment += newline;
         }
