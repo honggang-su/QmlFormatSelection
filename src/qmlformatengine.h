@@ -52,8 +52,12 @@ private:
                                   const QmlFormatOptions& options) const;
 
     QVector<QmlUnwrappedLine> mergeTernaryContinuationLines(const QString& source,
-                                                            const QVector<QmlToken>& tokens,
-                                                            const QVector<QmlUnwrappedLine>& lines) const;
+                                                             const QVector<QmlToken>& tokens,
+                                                             const QVector<QmlUnwrappedLine>& lines) const;
+
+    QVector<QmlUnwrappedLine> mergeWrapContinuationLines(const QString& source,
+                                                          const QVector<QmlToken>& tokens,
+                                                          const QVector<QmlUnwrappedLine>& lines) const;
 
     QString normalizeCommentPunctuation(const QString& text) const;
 

@@ -112,4 +112,14 @@ Item {
         count--
         count++
     }
+
+    // 列宽换行测试: 每行最大 130 列, 超宽在合适断点换行, 续行对齐到断行头.
+    function checkColumnWidth() {
+        var propertyLike = firstOperand + secondOperand * thirdOperand - fourthOperand / fifthOperand + sixthOperand * seventhOperand
+        var longFunctionCall = console.log("This is a very long log message describing the current operation", firstArgument, secondArgument, thirdArgument, fourthArgument)
+        var longArray = [11111111111, 22222222222, 33333333333, 44444444444, 55555555555, 66666666666, 77777777777, 88888888888, 99999999999]
+        var longTernary = someVeryLongConditionName && anotherCondition ? veryLongTrueBranchExpressionValue : veryLongFalseBranchExpressionValue
+        var longChain = someVeryLongObjectName.firstMethod().secondMethod().thirdMethod().fourthMethod().fifthMethod().sixthMethod()
+        var longReturn = firstResultValue + secondResultValue + thirdResultValue + fourthResultValue + fifthResultValue + sixthResultValue + seventhResultValue
+    }
 }

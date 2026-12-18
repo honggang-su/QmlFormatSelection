@@ -200,9 +200,10 @@ QVector<RenderEntry> buildEntries(
     return entries;
 }
 
-QString renderEntries(const QVector<RenderEntry>& entries)
+// 把 entries 渲染为逐 token 的片段(每个片段含可选的前导空格), 供按列宽断行使用.
+QStringList renderEntryPieces(const QVector<RenderEntry>& entries)
 {
-    QString result;
+    QStringList pieces;
     QString previousText;
     QString beforePreviousText;
     QML_TOKEN_KIND beforePreviousKind = QML_TOKEN_UNKNOWN;
@@ -212,64 +213,63 @@ QString renderEntries(const QVector<RenderEntry>& entries)
 
     for (const RenderEntry& entry : entries) {
         const QString& text = entry.text;
+        bool needSpace = true;
 
         if (first) {
-            result = text;
-            first = false;
-        } else {
-            bool needSpace = true;
-
-            if (text == QLatin1String(".")
-                || previousText == QLatin1String(".")) {
-                needSpace = false;
-            } else if (entry.mKind == QML_TOKEN_COLON
-                       && pendingQuestions > 0) {
-                // 嵌套三目的冒号: 两侧各 1 空格.
-                needSpace = true;
-            } else if (entry.mKind == QML_TOKEN_COLON) {
-                // 属性/对象键冒号贴前.
-                needSpace = false;
-            } else if (text == QLatin1String(")")
-                       || text == QLatin1String("]")
-                       || text == QLatin1String(",")
-                       || text == QLatin1String(";")) {
-                needSpace = false;
-            } else if (previousText == QLatin1String("(")
-                       || previousText == QLatin1String("[")) {
-                needSpace = false;
-            } else if (previousText == QLatin1String("!")
-                       || previousText == QLatin1String("~")) {
-                needSpace = false;
-            } else if ((previousText == QLatin1String("-")
-                        || previousText == QLatin1String("+"))
-                       && !isValueLikeKind(beforePreviousKind)
-                       && beforePreviousText != QLatin1String("++")
-                       && beforePreviousText != QLatin1String("--")) {
-                needSpace = false;
-            } else if ((previousText == QLatin1String("++")
-                        || previousText == QLatin1String("--"))
-                       && !isValueLikeKind(beforePreviousKind)) {
-                // 前缀 ++/-- 与操作数之间不留空格.
-                needSpace = false;
-            } else if (text == QLatin1String("(")
-                       || text == QLatin1String("[")) {
-                // 函数调用/下标访问贴前; 其余(数组字面量等)留空格.
-                needSpace = !(previousKind == QML_TOKEN_IDENTIFIER
-                              || previousText == QLatin1String(")")
-                              || previousText == QLatin1String("]")
-                              || previousText == QLatin1String("!")
-                              || previousText == QLatin1String("~"));
-            } else if ((text == QLatin1String("++")
-                        || text == QLatin1String("--"))
-                       && isValueLikeKind(previousKind)) {
-                needSpace = false;
-            }
-
-            if (needSpace)
-                result += QLatin1Char(' ');
-
-            result += text;
+            needSpace = false;
+        } else if (text == QLatin1String(".")
+                   || previousText == QLatin1String(".")) {
+            needSpace = false;
+        } else if (entry.mKind == QML_TOKEN_COLON
+                   && pendingQuestions > 0) {
+            // 嵌套三目的冒号: 两侧各 1 空格.
+            needSpace = true;
+        } else if (entry.mKind == QML_TOKEN_COLON) {
+            // 属性/对象键冒号贴前.
+            needSpace = false;
+        } else if (text == QLatin1String(")")
+                   || text == QLatin1String("]")
+                   || text == QLatin1String(",")
+                   || text == QLatin1String(";")) {
+            needSpace = false;
+        } else if (previousText == QLatin1String("(")
+                   || previousText == QLatin1String("[")) {
+            needSpace = false;
+        } else if (previousText == QLatin1String("!")
+                   || previousText == QLatin1String("~")) {
+            needSpace = false;
+        } else if ((previousText == QLatin1String("-")
+                    || previousText == QLatin1String("+"))
+                   && !isValueLikeKind(beforePreviousKind)
+                   && beforePreviousText != QLatin1String("++")
+                   && beforePreviousText != QLatin1String("--")) {
+            needSpace = false;
+        } else if ((previousText == QLatin1String("++")
+                    || previousText == QLatin1String("--"))
+                   && !isValueLikeKind(beforePreviousKind)) {
+            // 前缀 ++/-- 与操作数之间不留空格.
+            needSpace = false;
+        } else if (text == QLatin1String("(")
+                   || text == QLatin1String("[")) {
+            // 函数调用/下标访问贴前; 其余(数组字面量等)留空格.
+            needSpace = !(previousKind == QML_TOKEN_IDENTIFIER
+                          || previousText == QLatin1String(")")
+                          || previousText == QLatin1String("]")
+                          || previousText == QLatin1String("!")
+                          || previousText == QLatin1String("~"));
+        } else if ((text == QLatin1String("++")
+                    || text == QLatin1String("--"))
+                   && isValueLikeKind(previousKind)) {
+            needSpace = false;
         }
+
+        QString piece;
+
+        if (needSpace)
+            piece += QLatin1Char(' ');
+
+        piece += text;
+        pieces.append(piece);
 
         if (entry.mKind == QML_TOKEN_OPERATOR
             && text == QLatin1String("?")) {
@@ -283,9 +283,15 @@ QString renderEntries(const QVector<RenderEntry>& entries)
         beforePreviousText = previousText;
         previousText = text;
         previousKind = entry.mKind;
+        first = false;
     }
 
-    return result;
+    return pieces;
+}
+
+QString renderEntries(const QVector<RenderEntry>& entries)
+{
+    return renderEntryPieces(entries).join(QString());
 }
 
 bool isSplitOperator(const QString& text)
@@ -369,6 +375,9 @@ bool segmentHasArithmetic(const QVector<RenderEntry>& entries)
 QVector<RenderEntry> wrapArithmeticEntries(
     const QVector<RenderEntry>& entries)
 {
+    // 三目不再插入括号: 计算式段保持原样(取消下面 return 即可恢复).
+    return entries;
+
     QVector<RenderEntry> result;
     QVector<RenderEntry> segment;
     int depth = 0;
@@ -505,6 +514,373 @@ bool findTopLevelTernary(
         *colonPos = colon;
 
     return true;
+}
+
+// 每行最大列宽(含缩进). 超过时在合适断点换行.
+constexpr int kMaxColumnWidth = 130;
+
+// 判断 text 从下标 pos 起是否为二元运算符, 返回其长度(0 表示不是).
+// 不含 '=' / '=>' / 一元 '!' '~' / '++' '--'.
+int binaryOperatorLengthAt(const QString& text, int pos)
+{
+    static const char* three[] = { "===", "!==" };
+    static const char* two[] = { "&&", "||", "??", "==", "!=", "<=", ">=" };
+    static const char* one[] = { "+", "-", "*", "/", "%", "<", ">" };
+
+    for (const char* op : three) {
+        if (text.mid(pos, 3) == QLatin1String(op))
+            return 3;
+    }
+
+    for (const char* op : two) {
+        if (text.mid(pos, 2) == QLatin1String(op))
+            return 2;
+    }
+
+    for (const char* op : one) {
+        if (text.mid(pos, 1) == QLatin1String(op))
+            return 1;
+    }
+
+    return 0;
+}
+
+// 判断 token 文本是否为"换行续接"运算符(运算符留在上一行行尾).
+bool isContinuationOperatorText(const QString& text)
+{
+    return text == QLatin1String("+")
+        || text == QLatin1String("-")
+        || text == QLatin1String("*")
+        || text == QLatin1String("/")
+        || text == QLatin1String("%")
+        || text == QLatin1String("&&")
+        || text == QLatin1String("||")
+        || text == QLatin1String("??")
+        || text == QLatin1String("==")
+        || text == QLatin1String("!=")
+        || text == QLatin1String("===")
+        || text == QLatin1String("!==")
+        || text == QLatin1String("<")
+        || text == QLatin1String(">")
+        || text == QLatin1String("<=")
+        || text == QLatin1String(">=");
+}
+
+// 求一行的"断行头"列: 续行对齐到主表达式起始处(相对于行首文本).
+int wrapHeadColumn(const QString& text)
+{
+    auto starts = [&](const char* s) {
+        return text.startsWith(QLatin1String(s));
+    };
+
+    if (starts("property ") || starts("readonly property ")) {
+        const int colon = text.indexOf(QLatin1Char(':'));
+
+        if (colon >= 0) {
+            int head = colon + 1;
+
+            while (head < text.size() && text.at(head) == QLatin1Char(' '))
+                ++head;
+
+            return head;
+        }
+    }
+
+    if (starts("return "))
+        return 7;
+
+    static const char* keywords[] = { "if (", "while (", "for (", "switch (", "catch (" };
+
+    for (const char* keyword : keywords) {
+        if (starts(keyword))
+            return int(qstrlen(keyword));
+    }
+
+    if (starts("function ") || starts("signal ")) {
+        const int paren = text.indexOf(QLatin1Char('('));
+
+        if (paren >= 0)
+            return paren + 1;
+    }
+
+    // 顶层 ' = ' 之后的赋值右值.
+    int depth = 0;
+
+    for (int i = 0; i + 2 < text.size(); ++i) {
+        const QChar c = text.at(i);
+
+        if (c == QLatin1Char('(') || c == QLatin1Char('[')
+            || c == QLatin1Char('{')) {
+            ++depth;
+        } else if (c == QLatin1Char(')') || c == QLatin1Char(']')
+                   || c == QLatin1Char('}')) {
+            --depth;
+        } else if (depth == 0
+                   && c == QLatin1Char('=')
+                   && text.at(i + 1) == QLatin1Char(' ')
+                   && i > 0 && text.at(i - 1) == QLatin1Char(' ')) {
+            // 右值若是对单个函数的调用 (ident.ident(...)), 断行头对齐到该函数 '(' 之后.
+            int p = i + 2;
+
+            while (p < text.size()
+                   && (text.at(p).isLetterOrNumber()
+                       || text.at(p) == QLatin1Char('_')
+                       || text.at(p) == QLatin1Char('$')
+                       || text.at(p) == QLatin1Char('.'))) {
+                ++p;
+            }
+
+            if (p < text.size() && text.at(p) == QLatin1Char('(')) {
+                int callDepth = 0;
+                int close = p;
+                bool inString = false;
+                bool inChar = false;
+                bool escaped = false;
+
+                for (; close < text.size(); ++close) {
+                    const QChar ch = text.at(close);
+
+                    if (inString) {
+                        if (escaped)
+                            escaped = false;
+                        else if (ch == QLatin1Char('\\'))
+                            escaped = true;
+                        else if (ch == QLatin1Char('"'))
+                            inString = false;
+
+                        continue;
+                    }
+
+                    if (inChar) {
+                        if (escaped)
+                            escaped = false;
+                        else if (ch == QLatin1Char('\\'))
+                            escaped = true;
+                        else if (ch == QLatin1Char('\''))
+                            inChar = false;
+
+                        continue;
+                    }
+
+                    if (ch == QLatin1Char('"')) {
+                        inString = true;
+                        continue;
+                    }
+
+                    if (ch == QLatin1Char('\'')) {
+                        inChar = true;
+                        continue;
+                    }
+
+                    if (ch == QLatin1Char('(')) {
+                        ++callDepth;
+                    } else if (ch == QLatin1Char(')')) {
+                        --callDepth;
+
+                        if (callDepth == 0)
+                            break;
+                    }
+                }
+
+                int tail = close + 1;
+
+                while (tail < text.size() && text.at(tail) == QLatin1Char(' '))
+                    ++tail;
+
+                // 配对 ')' 位于表达式末尾(允许分号): 单个函数调用.
+                if (close < text.size()
+                    && (tail >= text.size() || text.at(tail) == QLatin1Char(';'))) {
+                    return p + 1;
+                }
+            }
+
+            return i + 2;
+        }
+    }
+
+    // 函数调用: 第一个 '(' 之后.
+    const int paren = text.indexOf(QLatin1Char('('));
+
+    if (paren > 0)
+        return paren + 1;
+
+    return 0;
+}
+
+// 渲染后的单行超宽时按断点换行. text 不含行首缩进.
+// 返回的多行均含完整缩进(首行 indent, 续行对齐到断行头).
+QStringList wrapTextLine(const QString& text, const QString& indent)
+{
+    const int baseIndent = indent.size();
+
+    if (baseIndent + text.size() <= kMaxColumnWidth)
+        return QStringList{indent + text};
+
+    // 不拆: 模板字符串 / 行尾注释 / 内联对象(带内容的 '{').
+    if (text.contains(QLatin1Char('`')))
+        return QStringList{indent + text};
+
+    for (int i = 0; i + 1 < text.size(); ++i) {
+        if (text.at(i) == QLatin1Char('/')
+            && (text.at(i + 1) == QLatin1Char('/')
+                || text.at(i + 1) == QLatin1Char('*'))) {
+            return QStringList{indent + text};
+        }
+
+        if (text.at(i) == QLatin1Char('{')
+            && text.mid(i + 1).trimmed().size() > 1) {
+            return QStringList{indent + text};
+        }
+    }
+
+    const int head = wrapHeadColumn(text);
+    const int continuationPrefix = baseIndent + head;
+
+    // 可断行位置(字符下标, 新行从该下标开始).
+    QVector<int> breaks;
+    bool inString = false;
+    bool inChar = false;
+    bool escaped = false;
+    int depth = 0;
+
+    for (int i = 0; i < text.size(); ++i) {
+        const QChar c = text.at(i);
+
+        if (inString) {
+            if (escaped)
+                escaped = false;
+            else if (c == QLatin1Char('\\'))
+                escaped = true;
+            else if (c == QLatin1Char('"'))
+                inString = false;
+
+            continue;
+        }
+
+        if (inChar) {
+            if (escaped)
+                escaped = false;
+            else if (c == QLatin1Char('\\'))
+                escaped = true;
+            else if (c == QLatin1Char('\''))
+                inChar = false;
+
+            continue;
+        }
+
+        if (c == QLatin1Char('"')) {
+            inString = true;
+            continue;
+        }
+
+        if (c == QLatin1Char('\'')) {
+            inChar = true;
+            continue;
+        }
+
+        if (c == QLatin1Char('.')) {
+            // 点号留在下一行行首. 仅当点号出现在 ')'/']' 之后(真正的链式调用)时才作为断点;
+            // 对象.方法( 的首个点号不作为断点, 否则会把方法名单独甩到下一行.
+            int p = i - 1;
+
+            while (p >= 0 && text.at(p) == QLatin1Char(' '))
+                --p;
+
+            if (p >= 0
+                && (text.at(p) == QLatin1Char(')')
+                    || text.at(p) == QLatin1Char(']'))) {
+                breaks.append(i);
+            }
+
+            continue;
+        }
+
+        if (c == QLatin1Char(',') || c == QLatin1Char(';')) {
+            // 逗号/分号留在上一行行尾.
+            int j = i + 1;
+
+            while (j < text.size() && text.at(j) == QLatin1Char(' '))
+                ++j;
+
+            breaks.append(j);
+            continue;
+        }
+
+        if (c == QLatin1Char('(') || c == QLatin1Char('[')
+            || c == QLatin1Char('{')) {
+            ++depth;
+            continue;
+        }
+
+        if (c == QLatin1Char(')') || c == QLatin1Char(']')
+            || c == QLatin1Char('}')) {
+            --depth;
+            continue;
+        }
+
+        // 二元运算符: 留在上一行行尾.
+        const int opLen = binaryOperatorLengthAt(text, i);
+
+        if (opLen > 0) {
+            int j = i + opLen;
+
+            while (j < text.size() && text.at(j) == QLatin1Char(' '))
+                ++j;
+
+            breaks.append(j);
+            i += opLen - 1;
+        }
+    }
+
+    // 贪心换行: 每行尽量填满, 超过列宽时回退到最近的断点.
+    QStringList result;
+    int start = 0;
+
+    while (start < text.size()) {
+        const int prefix = result.isEmpty() ? baseIndent : continuationPrefix;
+        const int budget = kMaxColumnWidth - prefix;
+
+        if (start + budget >= text.size()) {
+            result.append(QString(prefix, QLatin1Char(' '))
+                          + text.mid(start).trimmed());
+            break;
+        }
+
+        int cut = -1;
+        int fallbackCut = -1;
+
+        for (int b : breaks) {
+            if (b > start && b - start <= budget)
+                cut = b;
+            else if (b - start > budget) {
+                if (fallbackCut < 0)
+                    fallbackCut = b;
+
+                break;
+            }
+        }
+
+        if (cut < 0) {
+            // 预算内无断点: 若存在更靠后的断点(如超宽字符串后的逗号), 用它换行;
+            // 否则整段作为一行.
+            if (fallbackCut > start)
+                cut = fallbackCut;
+            else {
+                result.append(QString(prefix, QLatin1Char(' '))
+                              + text.mid(start).trimmed());
+                break;
+            }
+        }
+
+        result.append(QString(prefix, QLatin1Char(' '))
+                      + text.mid(start, cut - start).trimmed());
+        start = cut;
+
+        while (start < text.size() && text.at(start) == QLatin1Char(' '))
+            ++start;
+    }
+
+    return result;
 }
 
 } // namespace
@@ -658,6 +1034,10 @@ QmlFormatResult QmlFormatEngine::format(
     // 三目表达式被手工拆成多行(':' 或 '?' 开头)时先合并回逻辑行,
     // 再由 formatTernaryLine 统一重排.
     bodyLines = mergeTernaryContinuationLines(source, tokens, bodyLines);
+
+    // 通用换行产生的续行(运算符/逗号/点号收尾或续接开头)也合并回逻辑行,
+    // 保证二次格式化幂等.
+    bodyLines = mergeWrapContinuationLines(source, tokens, bodyLines);
 
     const QVector<QmlUnwrappedLine> orderedLines =
         reorderLines(source, tokens, bodyLines);
@@ -904,7 +1284,9 @@ QmlFormatResult QmlFormatEngine::format(
                 for (const QString& ternaryLine : ternaryLines)
                     formattedLines.append(ternaryLine);
             } else {
-                formattedLines.append(indent + lineText);
+                // 通用按列宽换行: 超宽时在合适断点拆行.
+                for (const QString& wrappedLine : wrapTextLine(lineText, indent))
+                    formattedLines.append(wrappedLine);
             }
         }
 
@@ -1211,7 +1593,15 @@ QStringList QmlFormatEngine::expandControlLine(
     QString head = lineText.left(closeParen + 1);
     QString body = lineText.mid(closeParen + 1).trimmed();
 
-    result.append(indent + head + QLatin1String(" {"));
+    // 控制头超宽时按列宽换行, 花括号跟在最后一行.
+    const QStringList headLines = wrapTextLine(head, indent);
+
+    for (int i = 0; i < headLines.size(); ++i) {
+        if (i == headLines.size() - 1)
+            result.append(headLines.at(i) + QLatin1String(" {"));
+        else
+            result.append(headLines.at(i));
+    }
 
     if (!body.isEmpty())
         result.append(innerIndent + body);
@@ -1671,6 +2061,7 @@ QString QmlFormatEngine::normalizeOperators(
     bool spaceBefore = false;  // 上一 token 要求下一 token 前留空格
     bool previousIsOperator = false;
     bool previousIsPrefixIncDec = false;  // 上一 token 是前缀 ++/--, 操作数前不留空格
+    bool previousIsUnarySign = false;  // 上一 token 是一元 +/-, 操作数前不留空格
     QML_TOKEN_KIND previousKind = QML_TOKEN_UNKNOWN;
     QString previousText;
     bool seenQuestion = false;
@@ -1736,6 +2127,17 @@ QString QmlFormatEngine::normalizeOperators(
         if (isPostfixIncDec)
             isOperator = false;
 
+        // 一元 +/-: 行首或前一 token 是运算符/左括号/逗号/冒号/赋值时,
+        // 与操作数之间不留空格(如 x = -1, foo(-2)).
+        const bool isUnarySign =
+            (text == QLatin1String("-") || text == QLatin1String("+"))
+            && !isValueLikeKind(previousKind)
+            && previousKind != QML_TOKEN_RIGHT_PAREN
+            && previousKind != QML_TOKEN_RIGHT_BRACKET;
+
+        if (isUnarySign)
+            isOperator = false;
+
         // 贴前一个 token, 当前 token 前不加空格的类型.
         const bool attachBefore =
             text == QLatin1String(".")
@@ -1759,6 +2161,11 @@ QString QmlFormatEngine::normalizeOperators(
                 || previousText == QLatin1String("switch")
                 || previousText == QLatin1String("catch"));
 
+        // 'return' 后跟 '['/ '{' 留空格(数组/对象字面量, 非下标访问).
+        const bool returnLiteral =
+            (text == QLatin1String("[") || text == QLatin1String("{"))
+            && previousText == QLatin1String("return");
+
         const bool isCloseOrComma =
             text == QLatin1String(")")
             || text == QLatin1String("]")
@@ -1770,7 +2177,8 @@ QString QmlFormatEngine::normalizeOperators(
             first = false;
         } else {
             if (!previousIsPrefixIncDec
-                && (previousIsOperator || controlParen
+                && !previousIsUnarySign
+                && (previousIsOperator || controlParen || returnLiteral
                     || (spaceBefore && !attachBefore))) {
                 result += QLatin1Char(' ');
             }
@@ -1799,6 +2207,7 @@ QString QmlFormatEngine::normalizeOperators(
         previousIsPrefixIncDec =
             (text == QLatin1String("++") || text == QLatin1String("--"))
             && !isPostfixIncDec;
+        previousIsUnarySign = isUnarySign;
         previousKind = token.mKind;
         previousText = text;
 
@@ -1859,6 +2268,109 @@ QVector<QmlUnwrappedLine> QmlFormatEngine::mergeTernaryContinuationLines(
 
             if (continuation) {
                 QmlUnwrappedLine& target = result.last();
+                target.mLastToken = line.mLastToken;
+                target.mEndOffset = line.mEndOffset;
+                target.mContainsComment =
+                    target.mContainsComment || line.mContainsComment;
+                merged = true;
+            }
+        }
+
+        if (!merged)
+            result.append(line);
+    }
+
+    return result;
+}
+
+QVector<QmlUnwrappedLine> QmlFormatEngine::mergeWrapContinuationLines(
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QVector<QmlUnwrappedLine>& lines) const
+{
+    QVector<QmlUnwrappedLine> result;
+
+    for (const QmlUnwrappedLine& line : lines) {
+        bool merged = false;
+
+        if (!result.isEmpty()
+            && line.mFirstToken >= 0
+            && line.mFirstToken < tokens.size()) {
+            const QmlToken& first = tokens.at(line.mFirstToken);
+            const QString firstText = first.text(source);
+            QmlUnwrappedLine& target = result.last();
+            bool canMerge = true;
+
+            // 集合字面量(数组/对象)的多元素结构不合并: 上一行有未闭合的 '['/'{',
+            // 或当前行以 '{'/'}' 开头(元素行), 或任一行含注释.
+            if (target.mContainsComment || line.mContainsComment)
+                canMerge = false;
+
+            if (first.mKind == QML_TOKEN_LEFT_BRACE
+                || first.mKind == QML_TOKEN_RIGHT_BRACE) {
+                canMerge = false;
+            }
+
+            int collectionDepth = 0;
+
+            for (int i = target.mFirstToken;
+                 i <= target.mLastToken && i < tokens.size(); ++i) {
+                const QML_TOKEN_KIND kind = tokens.at(i).mKind;
+
+                if (kind == QML_TOKEN_LEFT_BRACKET
+                    || kind == QML_TOKEN_LEFT_BRACE) {
+                    ++collectionDepth;
+                } else if (kind == QML_TOKEN_RIGHT_BRACKET
+                           || kind == QML_TOKEN_RIGHT_BRACE) {
+                    --collectionDepth;
+                }
+            }
+
+            if (collectionDepth > 0)
+                canMerge = false;
+
+            // 续行以 '.' / ',' / ';' / 二元运算符 / '?' / ':' 开头.
+            const bool startsWithContinuation =
+                first.mKind == QML_TOKEN_DOT
+                || first.mKind == QML_TOKEN_COMMA
+                || first.mKind == QML_TOKEN_SEMICOLON
+                || first.mKind == QML_TOKEN_COLON
+                || (first.mKind == QML_TOKEN_OPERATOR
+                    && (isContinuationOperatorText(firstText)
+                        || firstText == QLatin1String("?")));
+
+            // 上一行是否"未闭合"(括号未配对, 或以续接运算符结尾).
+            // 注意: 不用分号/冒号判定, 避免误合并普通语句与 case 标签.
+            bool previousIsIncomplete = false;
+            int parenDepth = 0;
+
+            for (int i = target.mFirstToken;
+                 i <= target.mLastToken && i < tokens.size(); ++i) {
+                const QML_TOKEN_KIND kind = tokens.at(i).mKind;
+
+                if (kind == QML_TOKEN_LEFT_PAREN
+                    || kind == QML_TOKEN_LEFT_BRACKET) {
+                    ++parenDepth;
+                } else if (kind == QML_TOKEN_RIGHT_PAREN
+                           || kind == QML_TOKEN_RIGHT_BRACKET) {
+                    --parenDepth;
+                }
+            }
+
+            if (parenDepth > 0) {
+                previousIsIncomplete = true;
+            } else if (target.mLastToken >= 0
+                       && target.mLastToken < tokens.size()) {
+                const QmlToken& last = tokens.at(target.mLastToken);
+
+                previousIsIncomplete =
+                    last.mKind == QML_TOKEN_COMMA
+                    || (last.mKind == QML_TOKEN_OPERATOR
+                        && (isContinuationOperatorText(last.text(source))
+                            || last.text(source) == QLatin1String("?")));
+            }
+
+            if (canMerge && (startsWithContinuation || previousIsIncomplete)) {
                 target.mLastToken = line.mLastToken;
                 target.mEndOffset = line.mEndOffset;
                 target.mContainsComment =
@@ -2082,12 +2594,16 @@ QStringList QmlFormatEngine::formatTernaryLine(
     // 若条件段已被 wrapArithmeticEntries 包过括号则不重复包裹.
     const auto parenthesizeCondition = [&](const SegmentResult& condition,
                                            const QString& rawCondition) -> QString {
-        if (condition.hasArithmetic
-            || rawCondition.startsWith(QLatin1String("(")))
-            return condition.text;
+        Q_UNUSED(rawCondition)
 
-        return QLatin1String("(") + condition.text
-            + QLatin1Char(')');
+        // 三目不再插入括号: 条件段保持原样(取消注释即可恢复).
+        //// if (condition.hasArithmetic
+        ////     || rawCondition.startsWith(QLatin1String("(")))
+        ////     return condition.text;
+        //// return QLatin1String("(") + condition.text
+        ////     + QLatin1Char(')');
+
+        return condition.text;
     };
 
     // 找 sig 中 [from, to] 的顶层 '?'(链式三目用).
@@ -2178,14 +2694,14 @@ QStringList QmlFormatEngine::formatTernaryLine(
         }
 
         // 末级三目: '?' 与真分支同行; ':' 作为行首与 '?' 对齐,
-        // 假分支跟在 ':' 后. 链式的末级始终换行, 单级仅在分支过长时换行.
+        // 假分支跟在 ':' 后. 链式的末级始终换行, 单级仅在整行超过列宽时换行.
         const QString falseText = falseBranch.text;
 
-        constexpr int kTernaryWrapLength = 20;
+        const int singleLineWidth =
+            line.size() + 3 + falseText.size();  // " : " + falseText
         const bool wrapToNextLine =
             isChain
-            || trueBranch.text.size() >= kTernaryWrapLength
-            || falseText.size() >= kTernaryWrapLength;
+            || singleLineWidth > kMaxColumnWidth;
 
         if (wrapToNextLine) {
             result.append(line);

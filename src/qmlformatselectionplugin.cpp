@@ -126,7 +126,14 @@ void QmlFormatSelectionPlugin::formatSelection(void)
 
     // 一个撤销事务, 所有修改一次撤销
     QTextCursor editCursor(document);
+    // 新建的 QTextCursor 默认停在位置 0, 撤销时 Qt 会把光标恢复到编辑块起始
+    // 位置(即文档开头). 先把游标移到选区起点, 撤销后光标才会回到原处.
+    editCursor.setPosition(selectionStart);
     editCursor.beginEditBlock();
+
+    // 记录所有受影响编辑在新文档中的覆盖范围(编辑从后往前应用, 各 mStart 不变).
+    int affectedStart = -1;
+    int affectedEnd = -1;
 
     // 必须从后往前应用, 避免前面的修改影响后面的 offset
     for (int i = edits.size() - 1; i >= 0; i--) {
@@ -141,9 +148,26 @@ void QmlFormatSelectionPlugin::formatSelection(void)
         editCursor.setPosition(edit.mStart + edit.mLength, QTextCursor::KeepAnchor);
 
         editCursor.insertText(edit.mReplacement);
+
+        const int editEnd = edit.mStart + edit.mReplacement.size();
+
+        if (affectedStart < 0 || edit.mStart < affectedStart)
+            affectedStart = edit.mStart;
+
+        if (editEnd > affectedEnd)
+            affectedEnd = editEnd;
     }
 
     editCursor.endEditBlock();
+
+    // 回写后选中所有受影响的内容(按文本变化后的长度钳制).
+    QTextCursor afterEdit = editor->textCursor();
+    const int maxPos = qMax(0, document->characterCount() - 1);
+    const int anchor = qMin(qMax(affectedStart, 0), maxPos);
+    const int position = qMin(qMax(affectedEnd, anchor), maxPos);
+    afterEdit.setPosition(anchor);
+    afterEdit.setPosition(position, QTextCursor::KeepAnchor);
+    editor->setTextCursor(afterEdit);
 
     qDebug("apply %d edits done", edits.size());
     qDebug("formatSelection done");

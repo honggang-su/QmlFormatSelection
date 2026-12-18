@@ -157,8 +157,9 @@ QmlUnwrappedLineResult QmlUnwrappedLineBuilder::build(const QString& source,
 
         // 原始换行结束当前逻辑行.
         // 数组字面量内部的换行不拆行, 保持数组为一行.
+        // 但含行尾注释的数组元素必须各自成行, 否则注释会把后续元素吞掉.
         if (token.mKind == QML_TOKEN_NEWLINE) {
-            if (arrayPairs.isEmpty()) {
+            if (arrayPairs.isEmpty() || currentLine.mContainsComment) {
                 flushLine();
             }
 

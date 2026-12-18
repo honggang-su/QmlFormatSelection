@@ -392,6 +392,88 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
     }
 
     /**
+     * 通用列宽换行产生的续行单独被选中时, 必须向上扩展到语句首行,
+     * 否则续行按基础缩进渲染, 丢失对齐. 判定依据: 首行以续接 token
+     * ('.' / ',' / 运算符 / ';' / '?' / ':') 开头, 或上一行括号未闭合、
+     * 以续接 token 结尾.
+     */
+    {
+        const auto isContinuationOperator = [&](const QString& text) {
+            static const QStringList ops = {
+                QStringLiteral("+"), QStringLiteral("-"), QStringLiteral("*"),
+                QStringLiteral("/"), QStringLiteral("%"), QStringLiteral("&&"),
+                QStringLiteral("||"), QStringLiteral("??"), QStringLiteral("=="),
+                QStringLiteral("!="), QStringLiteral("==="), QStringLiteral("!=="),
+                QStringLiteral("<"), QStringLiteral(">"), QStringLiteral("<="),
+                QStringLiteral(">="), QStringLiteral("?")
+            };
+
+            return ops.contains(text);
+        };
+
+        const auto lineStartsWithContinuation = [&](int index) {
+            const QmlUnwrappedLine& ln = lineResult.mLines.at(index);
+
+            if (ln.mFirstToken < 0 || ln.mFirstToken >= lexResult.mTokens.size()) {
+                return false;
+            }
+
+            const QmlToken& first = lexResult.mTokens.at(ln.mFirstToken);
+
+            return first.mKind == QML_TOKEN_DOT
+                || first.mKind == QML_TOKEN_COMMA
+                || first.mKind == QML_TOKEN_SEMICOLON
+                || first.mKind == QML_TOKEN_COLON
+                || (first.mKind == QML_TOKEN_OPERATOR
+                    && isContinuationOperator(first.text(source)));
+        };
+
+        const auto lineLeavesContinuation = [&](int index) {
+            const QmlUnwrappedLine& ln = lineResult.mLines.at(index);
+            int parenDepth = 0;
+
+            for (int i = ln.mFirstToken; i <= ln.mLastToken && i < lexResult.mTokens.size(); ++i) {
+                const QmlToken& t = lexResult.mTokens.at(i);
+
+                if (t.mKind == QML_TOKEN_LEFT_PAREN || t.mKind == QML_TOKEN_LEFT_BRACKET) {
+                    ++parenDepth;
+                } else if (t.mKind == QML_TOKEN_RIGHT_PAREN || t.mKind == QML_TOKEN_RIGHT_BRACKET) {
+                    --parenDepth;
+                }
+            }
+
+            if (parenDepth > 0) {
+                return true;
+            }
+
+            if (ln.mLastToken < 0 || ln.mLastToken >= lexResult.mTokens.size()) {
+                return false;
+            }
+
+            const QmlToken& last = lexResult.mTokens.at(ln.mLastToken);
+
+            return last.mKind == QML_TOKEN_COMMA
+                || (last.mKind == QML_TOKEN_OPERATOR
+                    && isContinuationOperator(last.text(source)));
+        };
+
+        while (firstLine > 0
+               && (lineStartsWithContinuation(firstLine)
+                   || lineLeavesContinuation(firstLine - 1))) {
+            --firstLine;
+        }
+
+        // 选区末行以续接 token 结尾(如 "else if (... &&") 时, 向下扩展
+        // 覆盖续行(如 "result <= ... ) {"), 避免条件被拆断.
+        while (lastLine + 1 < lineResult.mLines.size()
+               && lineLeavesContinuation(lastLine)) {
+            ++lastLine;
+        }
+
+        rebuildSelectedLines();
+    }
+
+    /**
      * 分号会把一个物理行拆成多个逻辑行。选区首尾只覆盖到某个逻辑行时，
      * 替换范围按物理行计算会把同一物理行上的兄弟逻辑行纳入却未格式化，
      * 导致内容被吞（如 "width: 1280; height: 800" 只纳入 width 时丢失 height）。
