@@ -1,8 +1,10 @@
+#include <QtGlobal>
+#include <QStringList>
 
 #include "qmlformatengine.h"
 
-#include <QtGlobal>
-#include <QStringList>
+
+namespace QmlFormatSelection {
 
 namespace {
 
@@ -10,30 +12,30 @@ constexpr int ImportBlockLibrary = 0;
 constexpr int ImportBlockCpp = 1;
 constexpr int ImportBlockProjectQml = 2;
 
-// 统计一行内尚未闭合的三目 '?' 数量。
+// 统计一行内尚未闭合的三目 '?' 数量.
 int pendingTernaryCount(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line)
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line)
 {
     int pending = 0;
 
-    for (int i = line.firstToken;
-         i <= line.lastToken && i < tokens.size(); ++i) {
+    for (int i = line.mFirstToken;
+         i <= line.mLastToken && i < tokens.size(); ++i) {
 
-        const QmlToken &token = tokens.at(i);
+        const QmlToken& token = tokens.at(i);
 
-        if (token.kind == QmlTokenKind::Newline
-            || token.kind == QmlTokenKind::Comment) {
+        if (token.mKind == QML_TOKEN_NEWLINE
+            || token.mKind == QML_TOKEN_COMMENT) {
             continue;
         }
 
         const QString text = token.text(source);
 
-        if (token.kind == QmlTokenKind::Operator
+        if (token.mKind == QML_TOKEN_OPERATOR
             && text == QLatin1String("?")) {
             ++pending;
-        } else if (token.kind == QmlTokenKind::Colon && pending > 0) {
+        } else if (token.mKind == QML_TOKEN_COLON && pending > 0) {
             --pending;
         }
     }
@@ -41,7 +43,7 @@ int pendingTernaryCount(
     return pending;
 }
 
-bool isArithmeticOperator(const QString &text)
+bool isArithmeticOperator(const QString& text)
 {
     return text == QLatin1String("+")
         || text == QLatin1String("-")
@@ -51,44 +53,44 @@ bool isArithmeticOperator(const QString &text)
         || text == QLatin1String("**");
 }
 
-// 判断一行是否以三目冒号结尾（形如 "cond ? val :"）。
-// 这种行的下一行是链式三目的继续，需合并回同一逻辑行以保证幂等。
+// 判断一行是否以三目冒号结尾(形如 "cond ? val :").
+// 这种行的下一行是链式三目的继续, 需合并回同一逻辑行以保证幂等.
 bool lineEndsWithTernaryColon(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line)
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line)
 {
     int last = -1;
 
-    for (int i = line.lastToken; i >= line.firstToken && i >= 0; --i) {
-        const QmlTokenKind kind = tokens.at(i).kind;
+    for (int i = line.mLastToken; i >= line.mFirstToken && i >= 0; --i) {
+        const QML_TOKEN_KIND kind = tokens.at(i).mKind;
 
-        if (kind == QmlTokenKind::Newline || kind == QmlTokenKind::Comment)
+        if (kind == QML_TOKEN_NEWLINE || kind == QML_TOKEN_COMMENT)
             continue;
 
         last = i;
         break;
     }
 
-    if (last < 0 || tokens.at(last).kind != QmlTokenKind::Colon)
+    if (last < 0 || tokens.at(last).mKind != QML_TOKEN_COLON)
         return false;
 
     int depth = 0;
     bool hasQuestion = false;
 
-    for (int i = line.firstToken; i <= last && i < tokens.size(); ++i) {
-        const QmlToken &token = tokens.at(i);
+    for (int i = line.mFirstToken; i <= last && i < tokens.size(); ++i) {
+        const QmlToken& token = tokens.at(i);
 
-        if (token.kind == QmlTokenKind::LeftParen
-            || token.kind == QmlTokenKind::LeftBracket
-            || token.kind == QmlTokenKind::LeftBrace) {
+        if (token.mKind == QML_TOKEN_LEFT_PAREN
+            || token.mKind == QML_TOKEN_LEFT_BRACKET
+            || token.mKind == QML_TOKEN_LEFT_BRACE) {
             ++depth;
-        } else if (token.kind == QmlTokenKind::RightParen
-                   || token.kind == QmlTokenKind::RightBracket
-                   || token.kind == QmlTokenKind::RightBrace) {
+        } else if (token.mKind == QML_TOKEN_RIGHT_PAREN
+                   || token.mKind == QML_TOKEN_RIGHT_BRACKET
+                   || token.mKind == QML_TOKEN_RIGHT_BRACE) {
             --depth;
         } else if (depth == 0
-                   && token.kind == QmlTokenKind::Operator
+                   && token.mKind == QML_TOKEN_OPERATOR
                    && token.text(source) == QLatin1String("?")) {
             hasQuestion = true;
         }
@@ -97,40 +99,40 @@ bool lineEndsWithTernaryColon(
     return hasQuestion;
 }
 
-// 判断一行是否是赋值语句（顶层含 '='）或以 return 开头，
-// 这类行后跟 '?' 续行时属于同一三目表达式。
+// 判断一行是否是赋值语句(顶层含 '=')或以 return 开头,
+// 这类行后跟 '?' 续行时属于同一三目表达式.
 bool lineEndsWithAssignment(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line)
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line)
 {
     int depth = 0;
     bool firstSignificant = true;
 
-    for (int i = line.firstToken;
-         i <= line.lastToken && i < tokens.size(); ++i) {
+    for (int i = line.mFirstToken;
+         i <= line.mLastToken && i < tokens.size(); ++i) {
 
-        const QmlToken &token = tokens.at(i);
+        const QmlToken& token = tokens.at(i);
 
-        if (token.kind == QmlTokenKind::Newline
-            || token.kind == QmlTokenKind::Comment) {
+        if (token.mKind == QML_TOKEN_NEWLINE
+            || token.mKind == QML_TOKEN_COMMENT) {
             continue;
         }
 
-        if (token.kind == QmlTokenKind::LeftParen
-            || token.kind == QmlTokenKind::LeftBracket
-            || token.kind == QmlTokenKind::LeftBrace) {
+        if (token.mKind == QML_TOKEN_LEFT_PAREN
+            || token.mKind == QML_TOKEN_LEFT_BRACKET
+            || token.mKind == QML_TOKEN_LEFT_BRACE) {
             ++depth;
-        } else if (token.kind == QmlTokenKind::RightParen
-                   || token.kind == QmlTokenKind::RightBracket
-                   || token.kind == QmlTokenKind::RightBrace) {
+        } else if (token.mKind == QML_TOKEN_RIGHT_PAREN
+                   || token.mKind == QML_TOKEN_RIGHT_BRACKET
+                   || token.mKind == QML_TOKEN_RIGHT_BRACE) {
             --depth;
         }
 
         const QString text = token.text(source);
 
         if (firstSignificant
-            && token.kind == QmlTokenKind::Identifier
+            && token.mKind == QML_TOKEN_IDENTIFIER
             && text == QLatin1String("return")) {
             return true;
         }
@@ -138,7 +140,7 @@ bool lineEndsWithAssignment(
         firstSignificant = false;
 
         if (depth == 0
-            && token.kind == QmlTokenKind::Operator
+            && token.mKind == QML_TOKEN_OPERATOR
             && text == QLatin1String("=")) {
             return true;
         }
@@ -147,38 +149,38 @@ bool lineEndsWithAssignment(
     return false;
 }
 
-bool isValueLikeKind(QmlTokenKind kind)
+bool isValueLikeKind(QML_TOKEN_KIND kind)
 {
-    return kind == QmlTokenKind::Identifier
-        || kind == QmlTokenKind::Number
-        || kind == QmlTokenKind::String
-        || kind == QmlTokenKind::TemplateString
-        || kind == QmlTokenKind::RegexLiteral
-        || kind == QmlTokenKind::RightParen
-        || kind == QmlTokenKind::RightBracket
-        || kind == QmlTokenKind::RightBrace;
+    return kind == QML_TOKEN_IDENTIFIER
+        || kind == QML_TOKEN_NUMBER
+        || kind == QML_TOKEN_STRING
+        || kind == QML_TOKEN_TEMPLATE_STRING
+        || kind == QML_TOKEN_REGEX_LITERAL
+        || kind == QML_TOKEN_RIGHT_PAREN
+        || kind == QML_TOKEN_RIGHT_BRACKET
+        || kind == QML_TOKEN_RIGHT_BRACE;
 }
 
 struct RenderEntry
 {
-    QmlTokenKind kind = QmlTokenKind::Unknown;
+    QML_TOKEN_KIND mKind = QML_TOKEN_UNKNOWN;
     QString text;
 };
 
 QVector<RenderEntry> buildEntries(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QVector<int> &sig,
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QVector<int>& sig,
     int fromPos,
     int toPos)
 {
     QVector<RenderEntry> entries;
 
     for (int p = fromPos; p <= toPos && p >= 0 && p < sig.size(); ++p) {
-        const QmlToken &token = tokens.at(sig.at(p));
+        const QmlToken& token = tokens.at(sig.at(p));
 
         RenderEntry entry;
-        entry.kind = token.kind;
+        entry.mKind = token.mKind;
         entry.text = token.text(source);
         entries.append(entry);
     }
@@ -186,18 +188,18 @@ QVector<RenderEntry> buildEntries(
     return entries;
 }
 
-QString renderEntries(const QVector<RenderEntry> &entries)
+QString renderEntries(const QVector<RenderEntry>& entries)
 {
     QString result;
     QString previousText;
     QString beforePreviousText;
-    QmlTokenKind beforePreviousKind = QmlTokenKind::Unknown;
-    QmlTokenKind previousKind = QmlTokenKind::Unknown;
+    QML_TOKEN_KIND beforePreviousKind = QML_TOKEN_UNKNOWN;
+    QML_TOKEN_KIND previousKind = QML_TOKEN_UNKNOWN;
     bool first = true;
     int pendingQuestions = 0;
 
-    for (const RenderEntry &entry : entries) {
-        const QString &text = entry.text;
+    for (const RenderEntry& entry : entries) {
+        const QString& text = entry.text;
 
         if (first) {
             result = text;
@@ -208,12 +210,12 @@ QString renderEntries(const QVector<RenderEntry> &entries)
             if (text == QLatin1String(".")
                 || previousText == QLatin1String(".")) {
                 needSpace = false;
-            } else if (entry.kind == QmlTokenKind::Colon
+            } else if (entry.mKind == QML_TOKEN_COLON
                        && pendingQuestions > 0) {
-                // 嵌套三目的冒号：两侧各 1 空格。
+                // 嵌套三目的冒号: 两侧各 1 空格.
                 needSpace = true;
-            } else if (entry.kind == QmlTokenKind::Colon) {
-                // 属性/对象键冒号贴前。
+            } else if (entry.mKind == QML_TOKEN_COLON) {
+                // 属性/对象键冒号贴前.
                 needSpace = false;
             } else if (text == QLatin1String(")")
                        || text == QLatin1String("]")
@@ -235,12 +237,12 @@ QString renderEntries(const QVector<RenderEntry> &entries)
             } else if ((previousText == QLatin1String("++")
                         || previousText == QLatin1String("--"))
                        && !isValueLikeKind(beforePreviousKind)) {
-                // 前缀 ++/-- 与操作数之间不留空格。
+                // 前缀 ++/-- 与操作数之间不留空格.
                 needSpace = false;
             } else if (text == QLatin1String("(")
                        || text == QLatin1String("[")) {
-                // 函数调用/下标访问贴前；其余（数组字面量等）留空格。
-                needSpace = !(previousKind == QmlTokenKind::Identifier
+                // 函数调用/下标访问贴前; 其余(数组字面量等)留空格.
+                needSpace = !(previousKind == QML_TOKEN_IDENTIFIER
                               || previousText == QLatin1String(")")
                               || previousText == QLatin1String("]")
                               || previousText == QLatin1String("!")
@@ -257,10 +259,10 @@ QString renderEntries(const QVector<RenderEntry> &entries)
             result += text;
         }
 
-        if (entry.kind == QmlTokenKind::Operator
+        if (entry.mKind == QML_TOKEN_OPERATOR
             && text == QLatin1String("?")) {
             ++pendingQuestions;
-        } else if (entry.kind == QmlTokenKind::Colon
+        } else if (entry.mKind == QML_TOKEN_COLON
                    && pendingQuestions > 0) {
             --pendingQuestions;
         }
@@ -268,13 +270,13 @@ QString renderEntries(const QVector<RenderEntry> &entries)
         beforePreviousKind = previousKind;
         beforePreviousText = previousText;
         previousText = text;
-        previousKind = entry.kind;
+        previousKind = entry.mKind;
     }
 
     return result;
 }
 
-bool isSplitOperator(const QString &text)
+bool isSplitOperator(const QString& text)
 {
     return text == QLatin1String("===")
         || text == QLatin1String("!==")
@@ -289,22 +291,22 @@ bool isSplitOperator(const QString &text)
         || text == QLatin1String("??");
 }
 
-bool segmentIsParenthesized(const QVector<RenderEntry> &entries)
+bool segmentIsParenthesized(const QVector<RenderEntry>& entries)
 {
     if (entries.isEmpty()
-        || entries.first().kind != QmlTokenKind::LeftParen
-        || entries.last().kind != QmlTokenKind::RightParen) {
+        || entries.first().mKind != QML_TOKEN_LEFT_PAREN
+        || entries.last().mKind != QML_TOKEN_RIGHT_PAREN) {
         return false;
     }
 
     int depth = 0;
 
     for (int i = 0; i < entries.size(); ++i) {
-        const QmlTokenKind kind = entries.at(i).kind;
+        const QML_TOKEN_KIND kind = entries.at(i).mKind;
 
-        if (kind == QmlTokenKind::LeftParen)
+        if (kind == QML_TOKEN_LEFT_PAREN)
             ++depth;
-        else if (kind == QmlTokenKind::RightParen)
+        else if (kind == QML_TOKEN_RIGHT_PAREN)
             --depth;
 
         if (depth == 0 && i < entries.size() - 1)
@@ -314,46 +316,46 @@ bool segmentIsParenthesized(const QVector<RenderEntry> &entries)
     return depth == 0;
 }
 
-bool segmentHasArithmetic(const QVector<RenderEntry> &entries)
+bool segmentHasArithmetic(const QVector<RenderEntry>& entries)
 {
     int depth = 0;
-    QmlTokenKind previousKind = QmlTokenKind::Unknown;
+    QML_TOKEN_KIND previousKind = QML_TOKEN_UNKNOWN;
 
-    for (const RenderEntry &entry : entries) {
-        if (entry.kind == QmlTokenKind::Operator
+    for (const RenderEntry& entry : entries) {
+        if (entry.mKind == QML_TOKEN_OPERATOR
             && (entry.text == QLatin1String("++")
                 || entry.text == QLatin1String("--"))
             && isValueLikeKind(previousKind)) {
             continue;
         }
 
-        if (entry.kind == QmlTokenKind::LeftParen
-            || entry.kind == QmlTokenKind::LeftBracket
-            || entry.kind == QmlTokenKind::LeftBrace) {
+        if (entry.mKind == QML_TOKEN_LEFT_PAREN
+            || entry.mKind == QML_TOKEN_LEFT_BRACKET
+            || entry.mKind == QML_TOKEN_LEFT_BRACE) {
             ++depth;
-        } else if (entry.kind == QmlTokenKind::RightParen
-                   || entry.kind == QmlTokenKind::RightBracket
-                   || entry.kind == QmlTokenKind::RightBrace) {
+        } else if (entry.mKind == QML_TOKEN_RIGHT_PAREN
+                   || entry.mKind == QML_TOKEN_RIGHT_BRACKET
+                   || entry.mKind == QML_TOKEN_RIGHT_BRACE) {
             --depth;
         }
 
         if (depth == 0
-            && entry.kind == QmlTokenKind::Operator
+            && entry.mKind == QML_TOKEN_OPERATOR
             && isArithmeticOperator(entry.text)
             && isValueLikeKind(previousKind)) {
             return true;
         }
 
-        previousKind = entry.kind;
+        previousKind = entry.mKind;
     }
 
     return false;
 }
 
-// 在操作数内按顶层比较/逻辑运算符切段，
-// 给含顶层算术运算的段包上圆括号；已整体带括号的段不重复包裹。
+// 在操作数内按顶层比较/逻辑运算符切段,
+// 给含顶层算术运算的段包上圆括号; 已整体带括号的段不重复包裹.
 QVector<RenderEntry> wrapArithmeticEntries(
-    const QVector<RenderEntry> &entries)
+    const QVector<RenderEntry>& entries)
 {
     QVector<RenderEntry> result;
     QVector<RenderEntry> segment;
@@ -368,17 +370,17 @@ QVector<RenderEntry> wrapArithmeticEntries(
 
         if (wrap) {
             RenderEntry open;
-            open.kind = QmlTokenKind::LeftParen;
+            open.mKind = QML_TOKEN_LEFT_PAREN;
             open.text = QStringLiteral("(");
             result.append(open);
         }
 
-        for (const RenderEntry &entry : segment)
+        for (const RenderEntry& entry : segment)
             result.append(entry);
 
         if (wrap) {
             RenderEntry close;
-            close.kind = QmlTokenKind::RightParen;
+            close.mKind = QML_TOKEN_RIGHT_PAREN;
             close.text = QStringLiteral(")");
             result.append(close);
         }
@@ -386,25 +388,25 @@ QVector<RenderEntry> wrapArithmeticEntries(
         segment.clear();
     };
 
-    for (const RenderEntry &entry : entries) {
-        if (entry.kind == QmlTokenKind::LeftParen
-            || entry.kind == QmlTokenKind::LeftBracket
-            || entry.kind == QmlTokenKind::LeftBrace) {
+    for (const RenderEntry& entry : entries) {
+        if (entry.mKind == QML_TOKEN_LEFT_PAREN
+            || entry.mKind == QML_TOKEN_LEFT_BRACKET
+            || entry.mKind == QML_TOKEN_LEFT_BRACE) {
             ++depth;
-        } else if (entry.kind == QmlTokenKind::RightParen
-                   || entry.kind == QmlTokenKind::RightBracket
-                   || entry.kind == QmlTokenKind::RightBrace) {
+        } else if (entry.mKind == QML_TOKEN_RIGHT_PAREN
+                   || entry.mKind == QML_TOKEN_RIGHT_BRACKET
+                   || entry.mKind == QML_TOKEN_RIGHT_BRACE) {
             --depth;
         }
 
         if (depth == 0
-            && entry.kind == QmlTokenKind::Operator
+            && entry.mKind == QML_TOKEN_OPERATOR
             && (isSplitOperator(entry.text)
                 || entry.text == QLatin1String("?"))) {
             flushSegment();
             result.append(entry);
-        } else if (depth == 0 && entry.kind == QmlTokenKind::Colon) {
-            // 嵌套三目的冒号也作为分段边界，保证各分支内的计算式都能被包裹。
+        } else if (depth == 0 && entry.mKind == QML_TOKEN_COLON) {
+            // 嵌套三目的冒号也作为分段边界, 保证各分支内的计算式都能被包裹.
             flushSegment();
             result.append(entry);
         } else {
@@ -417,32 +419,32 @@ QVector<RenderEntry> wrapArithmeticEntries(
     return result;
 }
 
-// 在 sig 的 [from, to] 区间内找第一个顶层 '?' 及与其配对的 ':'。
+// 在 sig 的 [from, to] 区间内找第一个顶层 '?' 及与其配对的 ':'.
 bool findTopLevelTernary(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QVector<int> &sig,
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QVector<int>& sig,
     int from,
     int to,
-    int *questionPos,
-    int *colonPos)
+    int* questionPos,
+    int* colonPos)
 {
     int depth = 0;
     int question = -1;
 
     for (int p = from; p <= to && p < sig.size(); ++p) {
-        const QmlToken &token = tokens.at(sig.at(p));
+        const QmlToken& token = tokens.at(sig.at(p));
 
-        if (token.kind == QmlTokenKind::LeftParen
-            || token.kind == QmlTokenKind::LeftBracket
-            || token.kind == QmlTokenKind::LeftBrace) {
+        if (token.mKind == QML_TOKEN_LEFT_PAREN
+            || token.mKind == QML_TOKEN_LEFT_BRACKET
+            || token.mKind == QML_TOKEN_LEFT_BRACE) {
             ++depth;
-        } else if (token.kind == QmlTokenKind::RightParen
-                   || token.kind == QmlTokenKind::RightBracket
-                   || token.kind == QmlTokenKind::RightBrace) {
+        } else if (token.mKind == QML_TOKEN_RIGHT_PAREN
+                   || token.mKind == QML_TOKEN_RIGHT_BRACKET
+                   || token.mKind == QML_TOKEN_RIGHT_BRACE) {
             --depth;
         } else if (depth == 0
-                   && token.kind == QmlTokenKind::Operator
+                   && token.mKind == QML_TOKEN_OPERATOR
                    && token.text(source) == QLatin1String("?")) {
             question = p;
             break;
@@ -460,21 +462,21 @@ bool findTopLevelTernary(
     int colon = -1;
 
     for (int p = question + 1; p <= to && p < sig.size(); ++p) {
-        const QmlToken &token = tokens.at(sig.at(p));
+        const QmlToken& token = tokens.at(sig.at(p));
 
-        if (token.kind == QmlTokenKind::LeftParen
-            || token.kind == QmlTokenKind::LeftBracket
-            || token.kind == QmlTokenKind::LeftBrace) {
+        if (token.mKind == QML_TOKEN_LEFT_PAREN
+            || token.mKind == QML_TOKEN_LEFT_BRACKET
+            || token.mKind == QML_TOKEN_LEFT_BRACE) {
             ++depth;
-        } else if (token.kind == QmlTokenKind::RightParen
-                   || token.kind == QmlTokenKind::RightBracket
-                   || token.kind == QmlTokenKind::RightBrace) {
+        } else if (token.mKind == QML_TOKEN_RIGHT_PAREN
+                   || token.mKind == QML_TOKEN_RIGHT_BRACKET
+                   || token.mKind == QML_TOKEN_RIGHT_BRACE) {
             --depth;
         } else if (depth == 0
-                   && token.kind == QmlTokenKind::Operator
+                   && token.mKind == QML_TOKEN_OPERATOR
                    && token.text(source) == QLatin1String("?")) {
             ++pendingQuestions;
-        } else if (depth == 0 && token.kind == QmlTokenKind::Colon) {
+        } else if (depth == 0 && token.mKind == QML_TOKEN_COLON) {
             --pendingQuestions;
 
             if (pendingQuestions == 0) {
@@ -495,7 +497,7 @@ bool findTopLevelTernary(
 
 } // namespace
 
-QString QmlFormatEngine::detectNewline(const QString &source) const
+QString QmlFormatEngine::detectNewline(const QString& source) const
 {
     if (source.contains(QLatin1String("\r\n")))
         return QStringLiteral("\r\n");
@@ -505,41 +507,41 @@ QString QmlFormatEngine::detectNewline(const QString &source) const
 
 QString QmlFormatEngine::makeIndent(
     int indentLevel,
-    const QmlFormatOptions &options) const
+    const QmlFormatOptions& options) const
 {
     indentLevel = qMax(0, indentLevel);
-    const int width = qMax(0, options.indentWidth);
+    const int width = qMax(0, options.mIndentWidth);
 
-    if (options.useTabs)
+    if (options.mUseTabs)
         return QString(indentLevel, QLatin1Char('\t'));
 
     return QString(indentLevel * width, QLatin1Char(' '));
 }
 
 QString QmlFormatEngine::extractLineText(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
-    if (line.firstToken < 0
-        || line.lastToken < line.firstToken
-        || line.lastToken >= tokens.size()) {
+    if (line.mFirstToken < 0
+        || line.mLastToken < line.mFirstToken
+        || line.mLastToken >= tokens.size()) {
         return QString();
     }
 
-    const QmlToken &first = tokens.at(line.firstToken);
-    const QmlToken &last = tokens.at(line.lastToken);
+    const QmlToken& first = tokens.at(line.mFirstToken);
+    const QmlToken& last = tokens.at(line.mLastToken);
 
-    const int start = first.offset;
-    const int end = last.offset + last.length;
+    const int start = first.mOffset;
+    const int end = last.mOffset + last.mLength;
 
     if (start < 0 || end < start || end > source.size())
         return QString();
 
     QString text = source.mid(start, end - start);
 
-    // 只删除逻辑行两端的水平空白。
-    // 不使用 trimmed()，避免修改多行注释中的换行和内容。
+    // 只删除逻辑行两端的水平空白.
+    // 不使用 trimmed(), 避免修改多行注释中的换行和内容.
     while (!text.isEmpty()
            && (text.front() == QLatin1Char(' ')
                || text.front() == QLatin1Char('\t'))) {
@@ -556,24 +558,27 @@ QString QmlFormatEngine::extractLineText(
 }
 
 QmlFormatResult QmlFormatEngine::format(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLineResult &lineResult,
-    const QmlFormatOptions &options) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLineResult& lineResult,
+    const QmlFormatOptions& options) const
 {
     QmlFormatResult result;
 
     if (source.isEmpty()) {
-        result.formattedText = source;
-        result.success = true;
+        result.mFormattedText = source;
+        result.mSuccess = true;
+
         return result;
     }
 
     const QString newline = detectNewline(source);
 
-    // --------------------------------------------------
-    // 1. 收集文件开头连续的 import 行
-    // --------------------------------------------------
+    /**
+     * --------------------------------------------------
+     * 1. 收集文件开头连续的 import 行
+     * --------------------------------------------------
+     */
     struct ImportEntry
     {
         int block = 0;
@@ -583,8 +588,8 @@ QmlFormatResult QmlFormatEngine::format(
     QVector<ImportEntry> importEntries;
     int firstNonImport = 0;
 
-    for (; firstNonImport < lineResult.lines.size(); ++firstNonImport) {
-        const QmlUnwrappedLine &line = lineResult.lines.at(firstNonImport);
+    for (; firstNonImport < lineResult.mLines.size(); ++firstNonImport) {
+        const QmlUnwrappedLine& line = lineResult.mLines.at(firstNonImport);
 
         if (!isImportLine(source, tokens, line))
             break;
@@ -595,9 +600,11 @@ QmlFormatResult QmlFormatEngine::format(
         importEntries.append(entry);
     }
 
-    // --------------------------------------------------
-    // 2. import 分块：库模块 / C++ 自定义模块 / 项目 QML，块间空一行
-    // --------------------------------------------------
+    /**
+     * --------------------------------------------------
+     * 2. import 分块: 库模块 / C++ 自定义模块 / 项目 QML, 块间空一行
+     * --------------------------------------------------
+     */
     QString importBlock;
 
     for (int block = ImportBlockLibrary;
@@ -605,7 +612,7 @@ QmlFormatResult QmlFormatEngine::format(
 
         QStringList blockLines;
 
-        for (const ImportEntry &entry : importEntries) {
+        for (const ImportEntry& entry : importEntries) {
             if (entry.block == block)
                 blockLines.append(entry.text);
         }
@@ -614,55 +621,57 @@ QmlFormatResult QmlFormatEngine::format(
             continue;
 
         if (!importBlock.isEmpty())
-            importBlock += newline + newline;   // 块间 1 个空行
+            importBlock += newline + newline;  // 块间 1 个空行
 
         importBlock += blockLines.join(newline);
     }
 
-    // 末尾两个空行属于 import 段自身，即使选区没有正文行也生成。
+    // 末尾两个空行属于 import 段自身, 即使选区没有正文行也生成.
     if (!importBlock.isEmpty())
         importBlock += newline + newline + newline;
 
-    // --------------------------------------------------
-    // 3. 格式化其余逻辑行（缩进 + 断行，原逻辑）
-    // --------------------------------------------------
+    /**
+     * --------------------------------------------------
+     * 3. 格式化其余逻辑行(缩进 + 断行, 原逻辑)
+     * --------------------------------------------------
+     */
     QStringList formattedLines;
 
-    // 按 QML 规范重排正文内的属性声明顺序（稳定排序，块作为整体）。
+    // 按 QML 规范重排正文内的属性声明顺序(稳定排序, 块作为整体).
     QVector<QmlUnwrappedLine> bodyLines;
 
-    for (int i = firstNonImport; i < lineResult.lines.size(); ++i)
-        bodyLines.append(lineResult.lines.at(i));
+    for (int i = firstNonImport; i < lineResult.mLines.size(); ++i)
+        bodyLines.append(lineResult.mLines.at(i));
 
-    // 三目表达式被手工拆成多行（':' 或 '?' 开头）时先合并回逻辑行，
-    // 再由 formatTernaryLine 统一重排。
+    // 三目表达式被手工拆成多行(':' 或 '?' 开头)时先合并回逻辑行,
+    // 再由 formatTernaryLine 统一重排.
     bodyLines = mergeTernaryContinuationLines(source, tokens, bodyLines);
 
     const QVector<QmlUnwrappedLine> orderedLines =
         reorderLines(source, tokens, bodyLines);
 
     for (int i = 0; i < orderedLines.size(); ++i) {
-        const QmlUnwrappedLine &line = orderedLines.at(i);
+        const QmlUnwrappedLine& line = orderedLines.at(i);
         QString lineText =
             extractLineText(source, tokens, line);
 
         if (lineText.isEmpty())
             continue;
 
-        // 独立的 // 注释若与上一个逻辑行处于同一物理行（典型：'{' 后的
-        // flushLine 把 "Item {  // 注释" 拆成两行），应作为行尾注释并回上一行。
+        // 独立的 // 注释若与上一个逻辑行处于同一物理行(典型: '{' 后的
+        // flushLine 把 "Item {  // 注释" 拆成两行), 应作为行尾注释并回上一行.
         if (i > 0
             && !formattedLines.isEmpty()
             && !formattedLines.last().isEmpty()
-            && line.firstToken >= 0
-            && line.firstToken < tokens.size()
-            && tokens.at(line.firstToken).kind == QmlTokenKind::Comment
+            && line.mFirstToken >= 0
+            && line.mFirstToken < tokens.size()
+            && tokens.at(line.mFirstToken).mKind == QML_TOKEN_COMMENT
             && lineText.startsWith(QLatin1String("//"))) {
-            const QmlUnwrappedLine &prevLine = orderedLines.at(i - 1);
+            const QmlUnwrappedLine& prevLine = orderedLines.at(i - 1);
 
-            if (prevLine.endOffset <= line.startOffset
-                && !source.mid(prevLine.endOffset,
-                               line.startOffset - prevLine.endOffset)
+            if (prevLine.mEndOffset <= line.mStartOffset
+                && !source.mid(prevLine.mEndOffset,
+                               line.mStartOffset - prevLine.mEndOffset)
                         .contains(QLatin1Char('\n'))) {
                 formattedLines.last() += QLatin1String("  ")
                     + normalizeCommentText(lineText);
@@ -670,18 +679,18 @@ QmlFormatResult QmlFormatEngine::format(
             }
         }
 
-        // 属性绑定行的第一个冒号 token 下标；非属性绑定行为 -1。
+        // 属性绑定行的第一个冒号 token 下标; 非属性绑定行为 -1.
         const int colonIndex =
             propertyColonIndex(source, tokens, line);
 
-        // 判断当前逻辑行是否以 else、catch、finally 开始。
+        // 判断当前逻辑行是否以 else, catch, finally 开始.
         bool isContinuation = false;
 
-        if (line.firstToken >= 0
-            && line.firstToken < tokens.size()) {
-            const QmlToken &firstToken = tokens.at(line.firstToken);
+        if (line.mFirstToken >= 0
+            && line.mFirstToken < tokens.size()) {
+            const QmlToken& firstToken = tokens.at(line.mFirstToken);
 
-            if (firstToken.kind == QmlTokenKind::Identifier) {
+            if (firstToken.mKind == QML_TOKEN_IDENTIFIER) {
                 const QString firstText = firstToken.text(source);
 
                 isContinuation =
@@ -691,16 +700,16 @@ QmlFormatResult QmlFormatEngine::format(
             }
         }
 
-        // 如果上一行以 } 结束，则合并到上一行。
+        // 如果上一行以 } 结束, 则合并到上一行.
         if (isContinuation
             && !formattedLines.isEmpty()
             && formattedLines.last().endsWith(QLatin1Char('}'))) {
-            // else/catch/finally 无花括号：展开为带 {} 的块。
+            // else/catch/finally 无花括号: 展开为带 {} 的块.
             bool hasBrace = false;
-            for (int t = line.firstToken;
-                 t <= line.lastToken && t < tokens.size(); ++t) {
+            for (int t = line.mFirstToken;
+                 t <= line.mLastToken && t < tokens.size(); ++t) {
 
-                if (tokens.at(t).kind == QmlTokenKind::LeftBrace) {
+                if (tokens.at(t).mKind == QML_TOKEN_LEFT_BRACE) {
                     hasBrace = true;
                     break;
                 }
@@ -718,15 +727,15 @@ QmlFormatResult QmlFormatEngine::format(
 
                 if (!rest.isEmpty()) {
                     const QString inner =
-                        makeIndent(line.indentLevel + 1, options);
+                        makeIndent(line.mIndentLevel + 1, options);
                     formattedLines.append(inner + rest);
                 }
 
                 formattedLines.append(
-                    makeIndent(line.indentLevel, options)
+                    makeIndent(line.mIndentLevel, options)
                     + QLatin1String("}"));
             } else {
-                // 带 '{' 的续行：先按标点/运算符规则规范化再拼接。
+                // 带 '{' 的续行: 先按标点/运算符规则规范化再拼接.
                 const QString normalized =
                     colonIndex >= 0
                         ? rebuildPropertyLine(source, tokens, line)
@@ -738,74 +747,76 @@ QmlFormatResult QmlFormatEngine::format(
             continue;
         }
 
-        // 属性绑定行：token 间固定 1 空格、冒号贴属性名、冒号后 1 空格、行末去分号。
+        // 属性绑定行: token 间固定 1 空格, 冒号贴属性名, 冒号后 1 空格, 行末去分号.
         if (colonIndex >= 0) {
             lineText = rebuildPropertyLine(source, tokens, line);
         } else {
             bool hasBrace = false;
-            for (int t = line.firstToken;
-                 t <= line.lastToken && t < tokens.size(); ++t) {
-                if (tokens.at(t).kind == QmlTokenKind::LeftBrace) {
+            for (int t = line.mFirstToken;
+                 t <= line.mLastToken && t < tokens.size(); ++t) {
+                if (tokens.at(t).mKind == QML_TOKEN_LEFT_BRACE) {
                     hasBrace = true;
                     break;
                 }
             }
 
             if (hasBrace) {
-                // 带 '{' 的行：规范化 '{' 左边 1 格空格、括号贴附。
+                // 带 '{' 的行: 规范化 '{' 左边 1 格空格, 括号贴附.
                 lineText = normalizeBraceLine(source, tokens, line);
             } else {
-                // 普通语句行：运算符两侧固定 1 空格。
+                // 普通语句行: 运算符两侧固定 1 空格.
                 lineText = normalizeOperators(source, tokens, line);
             }
         }
 
         const QString indent =
-            makeIndent(line.indentLevel, options);
+            makeIndent(line.mIndentLevel, options);
 
-        // 行首注释与上方代码之间固定空一行（代码块首行除外）：
-        // 当前逻辑行是独立注释行，上一输出行是代码（非空、非 '{'）时补空行。
-        // 若注释是块内第一行（上一逻辑行是 '{'），则不补。
+        /**
+         * 行首注释与上方代码之间固定空一行(代码块首行除外):
+         * 当前逻辑行是独立注释行, 上一输出行是代码(非空, 非 '{')时补空行.
+         * 若注释是块内第一行(上一逻辑行是 '{'), 则不补.
+         */
         const bool currentIsStandaloneComment =
-            line.firstToken >= 0
-            && line.firstToken < tokens.size()
-            && tokens.at(line.firstToken).kind == QmlTokenKind::Comment;
+            line.mFirstToken >= 0
+            && line.mFirstToken < tokens.size()
+            && tokens.at(line.mFirstToken).mKind == QML_TOKEN_COMMENT;
 
         const bool prevIsComment =
             i > 0
-            && orderedLines.at(i - 1).firstToken >= 0
-            && orderedLines.at(i - 1).firstToken < tokens.size()
-            && tokens.at(orderedLines.at(i - 1).firstToken).kind
-                   == QmlTokenKind::Comment;
+            && orderedLines.at(i - 1).mFirstToken >= 0
+            && orderedLines.at(i - 1).mFirstToken < tokens.size()
+            && tokens.at(orderedLines.at(i - 1).mFirstToken).mKind
+                   == QML_TOKEN_COMMENT;
 
         if (currentIsStandaloneComment
             && !prevIsComment
             && i > 0
             && !formattedLines.isEmpty()) {
-            const QmlUnwrappedLine &prevLine = orderedLines.at(i - 1);
-            // 上一逻辑行的最后一个有效 token 是 '{'（如 "Item {"），
-            // 说明注释是块内第一行，不加空行。
+            const QmlUnwrappedLine& prevLine = orderedLines.at(i - 1);
+            // 上一逻辑行的最后一个有效 token 是 '{'(如 "Item {"),
+            // 说明注释是块内第一行, 不加空行.
             bool prevEndsWithBrace = false;
 
-            for (int t = prevLine.lastToken;
-                 t >= prevLine.firstToken && t >= 0; --t) {
+            for (int t = prevLine.mLastToken;
+                 t >= prevLine.mFirstToken && t >= 0; --t) {
                 if (t >= tokens.size())
                     continue;
 
-                const QmlTokenKind kind = tokens.at(t).kind;
+                const QML_TOKEN_KIND kind = tokens.at(t).mKind;
 
-                if (kind == QmlTokenKind::Newline
-                    || kind == QmlTokenKind::Comment) {
+                if (kind == QML_TOKEN_NEWLINE
+                    || kind == QML_TOKEN_COMMENT) {
                     continue;
                 }
 
-                prevEndsWithBrace = (kind == QmlTokenKind::LeftBrace);
+                prevEndsWithBrace = (kind == QML_TOKEN_LEFT_BRACE);
                 break;
             }
 
-            const QString &lastOut = formattedLines.last();
+            const QString& lastOut = formattedLines.last();
 
-            // 块首（上一逻辑行以 '{' 结束）不加空行。
+            // 块首(上一逻辑行以 '{' 结束)不加空行.
             if (!prevEndsWithBrace
                 && !lastOut.trimmed().isEmpty()
                 && lastOut.trimmed() != QLatin1String("{")
@@ -814,10 +825,10 @@ QmlFormatResult QmlFormatEngine::format(
             }
         }
 
-        // 信号处理器（onXxx / Component.onXxx）与普通属性之间空一行。
+        // 信号处理器(onXxx / Component.onXxx)与普通属性之间空一行.
         if (isHandlerLine(source, tokens, line)
             && !formattedLines.isEmpty()) {
-            const QString &prev = formattedLines.last();
+            const QString& prev = formattedLines.last();
 
             if (!prev.trimmed().isEmpty()
                 && prev.trimmed() != QLatin1String("{")
@@ -826,14 +837,14 @@ QmlFormatResult QmlFormatEngine::format(
             }
         }
 
-        // 块之间空一行：Item 声明或函数声明前，若上一输出行是块结束的 '}'，
-        // 则插入一个空行。放在遍历循环内，全选与局部选区都生效。
+        // 块之间空一行: Item 声明或函数声明前, 若上一输出行是块结束的 '}',
+        // 则插入一个空行. 放在遍历循环内, 全选与局部选区都生效.
         const bool startsNewBlock =
             isItemDeclaration(source, tokens, line)
             || isFunctionDeclaration(source, tokens, line);
 
-        // 上一逻辑行是信号处理器（可能是已折叠成单行的 handler）时，
-        // 与下方新块之间也要空一行，保证二次格式化结果稳定。
+        // 上一逻辑行是信号处理器(可能是已折叠成单行的 handler)时,
+        // 与下方新块之间也要空一行, 保证二次格式化结果稳定.
         const bool previousLineWasHandler =
             i > 0
             && isHandlerLine(source, tokens, orderedLines.at(i - 1));
@@ -845,36 +856,36 @@ QmlFormatResult QmlFormatEngine::format(
             formattedLines.append(QString());
         }
 
-        // if/for/while 单行无花括号：展开为带 {} 的多行。
+        // if/for/while 单行无花括号: 展开为带 {} 的多行.
         if (isBracelessControlLine(source, tokens, line)) {
             formattedLines.append(
                 expandControlLine(lineText, indent, options));
         } else {
-            // 三目表达式：统一处理 '?' / ':' 的对齐、断行与计算式括号。
+            // 三目表达式: 统一处理 '?' / ':' 的对齐, 断行与计算式括号.
             const QStringList ternaryLines =
                 formatTernaryLine(source, tokens, line, options);
 
             if (!ternaryLines.isEmpty()) {
-                for (const QString &ternaryLine : ternaryLines)
+                for (const QString& ternaryLine : ternaryLines)
                     formattedLines.append(ternaryLine);
             } else {
                 formattedLines.append(indent + lineText);
             }
         }
 
-        // id 属性行后确保空一行（空行不产生逻辑行，直接补空条目）。
+        // id 属性行后确保空一行(空行不产生逻辑行, 直接补空条目).
         const bool isIdLine =
             colonIndex >= 0
-            && line.firstToken >= 0
-            && tokens.at(line.firstToken).kind == QmlTokenKind::Identifier
-            && tokens.at(line.firstToken).text(source) == QLatin1String("id");
+            && line.mFirstToken >= 0
+            && tokens.at(line.mFirstToken).mKind == QML_TOKEN_IDENTIFIER
+            && tokens.at(line.mFirstToken).text(source) == QLatin1String("id");
 
-        // 固定补一个空条目，join 后 id 行下恰好一个空行；
-        // 原空行由 qmlformat.cpp 的 rangeEnd 延伸纳入替换后被覆盖，不会叠加。
+        // 固定补一个空条目, join 后 id 行下恰好一个空行;
+        // 原空行由 qmlformat.cpp 的 rangeEnd 延伸纳入替换后被覆盖, 不会叠加.
         if (isIdLine)
             formattedLines.append(QString());
 
-        // 最后一个 property 声明与下方代码之间空一行。
+        // 最后一个 property 声明与下方代码之间空一行.
         const bool isPropertyLine =
             propertyOrder(source, tokens, line) == 1;
 
@@ -887,17 +898,19 @@ QmlFormatResult QmlFormatEngine::format(
         }
     }
 
-    // 单行 body 的信号处理器去掉花括号，body 直接跟在 ':' 后。
+    // 单行 body 的信号处理器去掉花括号, body 直接跟在 ':' 后.
     collapseSingleLineHandlers(formattedLines);
 
-    // 注释统一规范：3 种格式、正文固定 1 空格、行尾 2 空格、
-    // 连续 3 行及以上行注释转块注释并置于代码行行首。
+    // 注释统一规范: 3 种格式, 正文固定 1 空格, 行尾 2 空格,
+    // 连续 3 行及以上行注释转块注释并置于代码行行首.
     hoistTrailingBlockComments(formattedLines);
     normalizeStandaloneComments(formattedLines, options);
 
-    // --------------------------------------------------
-    // 4. 拼接：import 段（含末尾两空行）+ 正文
-    // --------------------------------------------------
+    /**
+     * --------------------------------------------------
+     * 4. 拼接: import 段(含末尾两空行)+ 正文
+     * --------------------------------------------------
+     */
     QString output;
 
     output = importBlock;
@@ -912,63 +925,64 @@ QmlFormatResult QmlFormatEngine::format(
     if (output.isEmpty())
         output = source;
 
-    result.formattedText = output;
+    result.mFormattedText = output;
 
-    // 保留原文件末尾是否存在换行符。
+    // 保留原文件末尾是否存在换行符.
     const bool hasTrailingNewline =
         source.endsWith(QLatin1Char('\n'))
         || source.endsWith(QLatin1Char('\r'));
 
     if (hasTrailingNewline
-        && !result.formattedText.endsWith(newline)) {
-        result.formattedText += newline;
+        && !result.mFormattedText.endsWith(newline)) {
+        result.mFormattedText += newline;
     }
 
-    result.success = true;
+    result.mSuccess = true;
+
     return result;
 }
 
 bool QmlFormatEngine::isImportLine(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
-    if (line.firstToken < 0 || line.firstToken >= tokens.size())
+    if (line.mFirstToken < 0 || line.mFirstToken >= tokens.size())
         return false;
 
-    const QmlToken &first = tokens.at(line.firstToken);
+    const QmlToken& first = tokens.at(line.mFirstToken);
 
-    return first.kind == QmlTokenKind::Identifier
+    return first.mKind == QML_TOKEN_IDENTIFIER
         && first.text(source) == QLatin1String("import");
 }
 
 int QmlFormatEngine::propertyColonIndex(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
-    if (line.firstToken < 0 || line.firstToken >= tokens.size())
+    if (line.mFirstToken < 0 || line.mFirstToken >= tokens.size())
         return -1;
 
-    // 首 token 必须是标识符（属性名，允许后续点链）。
-    if (tokens.at(line.firstToken).kind != QmlTokenKind::Identifier)
+    // 首 token 必须是标识符(属性名, 允许后续点链).
+    if (tokens.at(line.mFirstToken).mKind != QML_TOKEN_IDENTIFIER)
         return -1;
 
-    for (int i = line.firstToken + 1;
-         i <= line.lastToken && i < tokens.size(); ++i) {
+    for (int i = line.mFirstToken + 1;
+         i <= line.mLastToken && i < tokens.size(); ++i) {
 
-        const QmlToken &token = tokens.at(i);
+        const QmlToken& token = tokens.at(i);
 
-        switch (token.kind) {
-            case QmlTokenKind::Identifier:
-            case QmlTokenKind::Dot:
-                continue;
+        switch (token.mKind) {
+        case QML_TOKEN_IDENTIFIER:
+        case QML_TOKEN_DOT:
+            continue;
 
-            case QmlTokenKind::Colon:
-                return i;
+        case QML_TOKEN_COLON:
+            return i;
 
-            default:
-                return -1;
+        default:
+            return -1;
         }
     }
 
@@ -976,16 +990,16 @@ int QmlFormatEngine::propertyColonIndex(
 }
 
 bool QmlFormatEngine::isItemDeclaration(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
-    if (line.firstToken < 0 || line.firstToken >= tokens.size())
+    if (line.mFirstToken < 0 || line.mFirstToken >= tokens.size())
         return false;
 
-    const QmlToken &first = tokens.at(line.firstToken);
+    const QmlToken& first = tokens.at(line.mFirstToken);
 
-    if (first.kind != QmlTokenKind::Identifier)
+    if (first.mKind != QML_TOKEN_IDENTIFIER)
         return false;
 
     const QString name = first.text(source);
@@ -993,13 +1007,13 @@ bool QmlFormatEngine::isItemDeclaration(
     if (name.isEmpty() || !name.at(0).isUpper())
         return false;
 
-    // 排除属性绑定与处理器：Component.onCompleted / Xxx.onYyy: 不是 Item 声明。
-    for (int i = line.firstToken + 1;
-         i <= line.lastToken && i < tokens.size(); ++i) {
+    // 排除属性绑定与处理器: Component.onCompleted / Xxx.onYyy: 不是 Item 声明.
+    for (int i = line.mFirstToken + 1;
+         i <= line.mLastToken && i < tokens.size(); ++i) {
 
-        const QmlTokenKind kind = tokens.at(i).kind;
+        const QML_TOKEN_KIND kind = tokens.at(i).mKind;
 
-        if (kind == QmlTokenKind::Colon || kind == QmlTokenKind::Dot)
+        if (kind == QML_TOKEN_COLON || kind == QML_TOKEN_DOT)
             return false;
     }
 
@@ -1007,35 +1021,35 @@ bool QmlFormatEngine::isItemDeclaration(
 }
 
 bool QmlFormatEngine::isFunctionDeclaration(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
-    if (line.firstToken < 0 || line.firstToken >= tokens.size())
+    if (line.mFirstToken < 0 || line.mFirstToken >= tokens.size())
         return false;
 
-    const QmlToken &first = tokens.at(line.firstToken);
+    const QmlToken& first = tokens.at(line.mFirstToken);
 
-    return first.kind == QmlTokenKind::Identifier
+    return first.mKind == QML_TOKEN_IDENTIFIER
         && first.text(source) == QLatin1String("function");
 }
 
 bool QmlFormatEngine::isHandlerLine(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
-    if (line.firstToken < 0 || line.firstToken >= tokens.size())
+    if (line.mFirstToken < 0 || line.mFirstToken >= tokens.size())
         return false;
 
-    const QmlToken &first = tokens.at(line.firstToken);
+    const QmlToken& first = tokens.at(line.mFirstToken);
 
-    if (first.kind != QmlTokenKind::Identifier)
+    if (first.mKind != QML_TOKEN_IDENTIFIER)
         return false;
 
     const QString name = first.text(source);
 
-    // Component.onCompleted / onXxxChanged 等信号处理器行。
+    // Component.onCompleted / onXxxChanged 等信号处理器行.
     if (name == QLatin1String("Component"))
         return true;
 
@@ -1045,16 +1059,16 @@ bool QmlFormatEngine::isHandlerLine(
 }
 
 int QmlFormatEngine::propertyOrder(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
-    if (line.firstToken < 0 || line.firstToken >= tokens.size())
+    if (line.mFirstToken < 0 || line.mFirstToken >= tokens.size())
         return 3;
 
-    const QmlToken &first = tokens.at(line.firstToken);
+    const QmlToken& first = tokens.at(line.mFirstToken);
 
-    if (first.kind != QmlTokenKind::Identifier)
+    if (first.mKind != QML_TOKEN_IDENTIFIER)
         return 3;
 
     const QString name = first.text(source);
@@ -1066,10 +1080,10 @@ int QmlFormatEngine::propertyOrder(
         return 1;
 
     if (name == QLatin1String("readonly")) {
-        for (int i = line.firstToken + 1;
-             i <= line.lastToken && i < tokens.size(); ++i) {
+        for (int i = line.mFirstToken + 1;
+             i <= line.mLastToken && i < tokens.size(); ++i) {
 
-            if (tokens.at(i).kind == QmlTokenKind::Identifier
+            if (tokens.at(i).mKind == QML_TOKEN_IDENTIFIER
                 && tokens.at(i).text(source) == QLatin1String("property")) {
                 return 1;
             }
@@ -1098,16 +1112,16 @@ int QmlFormatEngine::propertyOrder(
 }
 
 bool QmlFormatEngine::isBracelessControlLine(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
-    if (line.firstToken < 0 || line.firstToken >= tokens.size())
+    if (line.mFirstToken < 0 || line.mFirstToken >= tokens.size())
         return false;
 
-    const QmlToken &first = tokens.at(line.firstToken);
+    const QmlToken& first = tokens.at(line.mFirstToken);
 
-    if (first.kind != QmlTokenKind::Identifier)
+    if (first.mKind != QML_TOKEN_IDENTIFIER)
         return false;
 
     const QString name = first.text(source);
@@ -1119,21 +1133,21 @@ bool QmlFormatEngine::isBracelessControlLine(
         return false;
     }
 
-    // 已有 '{' 的不处理。
-    for (int i = line.firstToken;
-         i <= line.lastToken && i < tokens.size(); ++i) {
+    // 已有 '{' 的不处理.
+    for (int i = line.mFirstToken;
+         i <= line.mLastToken && i < tokens.size(); ++i) {
 
-        if (tokens.at(i).kind == QmlTokenKind::LeftBrace)
+        if (tokens.at(i).mKind == QML_TOKEN_LEFT_BRACE)
             return false;
     }
 
-    // else if (...) 语句保持单行，交给后续 if 处理。
-    const QmlToken &second = tokens.at(line.firstToken + 1 <= line.lastToken
-                                           ? line.firstToken + 1
-                                           : line.firstToken);
+    // else if (...) 语句保持单行, 交给后续 if 处理.
+    const QmlToken& second = tokens.at(line.mFirstToken + 1 <= line.mLastToken
+                                           ? line.mFirstToken + 1
+                                           : line.mFirstToken);
 
     if (name == QLatin1String("else")
-        && second.kind == QmlTokenKind::Identifier
+        && second.mKind == QML_TOKEN_IDENTIFIER
         && second.text(source) == QLatin1String("if")) {
         return false;
     }
@@ -1142,9 +1156,9 @@ bool QmlFormatEngine::isBracelessControlLine(
 }
 
 QStringList QmlFormatEngine::expandControlLine(
-    const QString &lineText,
-    const QString &indent,
-    const QmlFormatOptions &options) const
+    const QString& lineText,
+    const QString& indent,
+    const QmlFormatOptions& options) const
 {
     QStringList result;
     const QString innerIndent =
@@ -1155,6 +1169,7 @@ QStringList QmlFormatEngine::expandControlLine(
 
     if (openParen < 0 || closeParen <= openParen) {
         result.append(indent + lineText);
+
         return result;
     }
 
@@ -1167,15 +1182,16 @@ QStringList QmlFormatEngine::expandControlLine(
         result.append(innerIndent + body);
 
     result.append(indent + QLatin1String("}"));
+
     return result;
 }
 
 QString QmlFormatEngine::normalizeCommentPunctuation(
-    const QString &text) const
+    const QString& text) const
 {
     QString result = text;
 
-    // 常见中文标点映射到英文半角。
+    // 常见中文标点映射到英文半角.
     struct PunctPair
     {
         QChar source;
@@ -1183,30 +1199,30 @@ QString QmlFormatEngine::normalizeCommentPunctuation(
     };
 
     static const PunctPair pairs[] = {
-        { QChar(0xFF0C), QLatin1Char(',') },   // ，
-        { QChar(0x3002), QLatin1Char('.') },   // 。
-        { QChar(0xFF1A), QLatin1Char(':') },   // ：
-        { QChar(0xFF1B), QLatin1Char(';') },   // ；
-        { QChar(0xFF01), QLatin1Char('!') },   // ！
-        { QChar(0xFF1F), QLatin1Char('?') },   // ？
-        { QChar(0xFF08), QLatin1Char('(') },   // （
-        { QChar(0xFF09), QLatin1Char(')') },   // ）
-        { QChar(0x3010), QLatin1Char('[') },   // 【
-        { QChar(0x3011), QLatin1Char(']') },   // 】
-        { QChar(0x3001), QLatin1Char(',') },   // 、
-        { QChar(0xFF0D), QLatin1Char('-') },   // －
-        { QChar(0xFF05), QLatin1Char('%') },   // ％
-        { QChar(0xFF03), QLatin1Char('#') },   // ＃
-        { QChar(0xFF0B), QLatin1Char('+') },   // ＋
-        { QChar(0xFF1D), QLatin1Char('=') },   // ＝
-        { QChar(0xFF0F), QLatin1Char('/') },   // ／
-        { QChar(0xFF5C), QLatin1Char('|') }    // ｜
+        { QChar(0xFF0C), QLatin1Char(',') },  // ，
+        { QChar(0x3002), QLatin1Char('.') },  // 。
+        { QChar(0xFF1A), QLatin1Char(':') },  // ：
+        { QChar(0xFF1B), QLatin1Char(';') },  // ；
+        { QChar(0xFF01), QLatin1Char('!') },  // ！
+        { QChar(0xFF1F), QLatin1Char('?') },  // ？
+        { QChar(0xFF08), QLatin1Char('(') },  // （
+        { QChar(0xFF09), QLatin1Char(')') },  // ）
+        { QChar(0x3010), QLatin1Char('[') },  // 【
+        { QChar(0x3011), QLatin1Char(']') },  // 】
+        { QChar(0x3001), QLatin1Char(',') },  // 、
+        { QChar(0xFF0D), QLatin1Char('-') },  // －
+        { QChar(0xFF05), QLatin1Char('%') },  // ％
+        { QChar(0xFF03), QLatin1Char('#') },  // ＃
+        { QChar(0xFF0B), QLatin1Char('+') },  // ＋
+        { QChar(0xFF1D), QLatin1Char('=') },  // ＝
+        { QChar(0xFF0F), QLatin1Char('/') },  // ／
+        { QChar(0xFF5C), QLatin1Char('|') }  // ｜
     };
 
-    for (const PunctPair &pair : pairs)
+    for (const PunctPair& pair : pairs)
         result.replace(pair.source, pair.target);
 
-    // 中文引号成对映射到英文引号。
+    // 中文引号成对映射到英文引号.
     result.replace(QChar(0x201C), QLatin1Char('"'));  // “
     result.replace(QChar(0x201D), QLatin1Char('"'));  // ”
     result.replace(QChar(0x2018), QLatin1Char('\'')); // ‘
@@ -1215,9 +1231,9 @@ QString QmlFormatEngine::normalizeCommentPunctuation(
     return result;
 }
 
-QString QmlFormatEngine::normalizeCommentText(const QString &text) const
+QString QmlFormatEngine::normalizeCommentText(const QString& text) const
 {
-    // 行尾注释只允许格式 1（// 正文）：去掉全部前导 '/'，固定 1 空格接正文。
+    // 行尾注释只允许格式 1(// 正文): 去掉全部前导 '/', 固定 1 空格接正文.
     QString body = text;
     while (body.startsWith(QLatin1Char('/')))
         body.remove(0, 1);
@@ -1227,14 +1243,14 @@ QString QmlFormatEngine::normalizeCommentText(const QString &text) const
 }
 
 QString QmlFormatEngine::normalizeBlockSegment(
-    const QString &segment,
+    const QString& segment,
     int markerLength) const
 {
     const QString marker = segment.left(markerLength);
     QString content = segment.mid(markerLength).trimmed();
 
-    // 只有本段本身就带闭合 '*/' 时才算单行块注释；多行块注释的 '*/'
-    // 在后面的段里，此处不能补 "]*/"，否则会凭空多出一个结束符。
+    // 只有本段本身就带闭合 '*/' 时才算单行块注释; 多行块注释的 '*/'
+    // 在后面的段里, 此处不能补 "]*/", 否则会凭空多出一个结束符.
     const bool closed = content.endsWith(QLatin1String("*/"));
 
     if (closed)
@@ -1253,9 +1269,9 @@ QString QmlFormatEngine::normalizeBlockSegment(
     return result;
 }
 
-QString QmlFormatEngine::normalizeBlockComment(const QString &text) const
+QString QmlFormatEngine::normalizeBlockComment(const QString& text) const
 {
-    // 按换行拆段，逐段规范；后续段保留其原始前导空白。
+    // 按换行拆段, 逐段规范; 后续段保留其原始前导空白.
     QStringList segments = text.split(QLatin1Char('\n'));
     bool first = true;
 
@@ -1273,7 +1289,7 @@ QString QmlFormatEngine::normalizeBlockComment(const QString &text) const
         if (first && body.startsWith(QLatin1String("/**"))) {
             normalized = normalizeBlockSegment(body, 3);
         } else if (first && body.startsWith(QLatin1String("/*"))) {
-            // 统一为 /** 格式；仅当本段自带闭合 '*/' 时才补结束符。
+            // 统一为 /** 格式; 仅当本段自带闭合 '*/' 时才补结束符.
             QString content = body.mid(2).trimmed();
             const bool closed = content.endsWith(QLatin1String("*/"));
 
@@ -1305,18 +1321,18 @@ QString QmlFormatEngine::normalizeBlockComment(const QString &text) const
     return segments.join(QLatin1Char('\n'));
 }
 
-void QmlFormatEngine::hoistTrailingBlockComments(QStringList &lines) const
+void QmlFormatEngine::hoistTrailingBlockComments(QStringList& lines) const
 {
-    // 块注释只有 /** ... */ 一种格式，且必须置于代码行行首（上方）。
-    // 这里找出 "代码  /* ... */" 形式（含跨行的块注释），转换为 /** ... */
-    // 并提升到代码行上方。
+    // 块注释只有 /** ... */ 一种格式, 且必须置于代码行行首(上方).
+    // 这里找出 "代码  /* ... */" 形式(含跨行的块注释), 转换为 /** ... */
+    // 并提升到代码行上方.
     QStringList result;
 
     for (int i = 0; i < lines.size(); ++i) {
         const QString line = lines.at(i);
 
-        // 独立块注释（行首即 /*）交给 normalizeStandaloneComments 的 Pass 1b
-        // 整体处理；此处若先按 \n 拆开会破坏多行块的结构，导致 '*/' 残留。
+        // 独立块注释(行首即 /*)交给 normalizeStandaloneComments 的 Pass 1b
+        // 整体处理; 此处若先按 \n 拆开会破坏多行块的结构, 导致 '*/' 残留.
         if (line.trimmed().startsWith(QLatin1String("/*"))) {
             result.append(line);
             continue;
@@ -1332,8 +1348,8 @@ void QmlFormatEngine::hoistTrailingBlockComments(QStringList &lines) const
             const QString part = parts.at(cursor);
             const int open = part.indexOf(QLatin1String("/*"));
 
-            // 仅提升行尾块注释：注释起始前有非注释代码。
-            // 独立的 /** ... */ 文档注释（前面无代码）不会被提升。
+            // 仅提升行尾块注释: 注释起始前有非注释代码.
+            // 独立的 /** ... */ 文档注释(前面无代码)不会被提升.
             const bool trailing =
                 open >= 0
                 && !part.left(open).trimmed().isEmpty()
@@ -1357,7 +1373,7 @@ void QmlFormatEngine::hoistTrailingBlockComments(QStringList &lines) const
                 int offset = 0;
 
                 if (p == cursor) {
-                    // 跳过 /** 或 /*，两者正文起点不同。
+                    // 跳过 /** 或 /*, 两者正文起点不同.
                     const int skip =
                         part.mid(open).startsWith(QLatin1String("/**")) ? 3 : 2;
                     offset = open + skip;
@@ -1385,9 +1401,9 @@ void QmlFormatEngine::hoistTrailingBlockComments(QStringList &lines) const
                     ? closeLineRaw.mid(closeLineOffset).trimmed()
                     : QString();
 
-            // 注释置于代码行上方，先输出为 // 行；连续 3 行及以上时
-            // normalizeStandaloneComments 的 Pass 2 会合并为 /** */ 块注释。
-            for (const QString &text : body) {
+            // 注释置于代码行上方, 先输出为 // 行; 连续 3 行及以上时
+            // normalizeStandaloneComments 的 Pass 2 会合并为 /** */ 块注释.
+            for (const QString& text : body) {
                 if (!text.isEmpty())
                     result.append(pad + QLatin1String("// ") + text);
             }
@@ -1406,12 +1422,12 @@ void QmlFormatEngine::hoistTrailingBlockComments(QStringList &lines) const
 }
 
 void QmlFormatEngine::normalizeStandaloneComments(
-    QStringList &lines,
-    const QmlFormatOptions &options) const
+    QStringList& lines,
+    const QmlFormatOptions& options) const
 {
     Q_UNUSED(options)
 
-    const auto indentOf = [](const QString &line) {
+    const auto indentOf = [](const QString& line) {
         int n = 0;
         while (n < line.size()
                && (line.at(n) == QLatin1Char(' ')
@@ -1422,7 +1438,7 @@ void QmlFormatEngine::normalizeStandaloneComments(
         return n;
     };
 
-    // Pass 1: 独立注释行与块注释各段的符号和正文之间固定 1 空格。
+    // Pass 1: 独立注释行与块注释各段的符号和正文之间固定 1 空格.
     for (int i = 0; i < lines.size(); ++i) {
         const int indent = indentOf(lines.at(i));
         const QString body = lines.at(i).mid(indent);
@@ -1442,9 +1458,9 @@ void QmlFormatEngine::normalizeStandaloneComments(
         }
     }
 
-    // Pass 1b: 所有块注释（/* */ 或 /** */）先拆成 // 行；随后 Pass 2 会把
-    // 连续 3 行及以上的行注释再合并回 /** */ 块注释。这样 ≤2 行的注释用
-    // // 行、≥3 行的注释用块注释的规则自然成立。
+    // Pass 1b: 所有块注释(/* */ 或 /** */)先拆成 // 行; 随后 Pass 2 会把
+    // 连续 3 行及以上的行注释再合并回 /** */ 块注释. 这样 ≤2 行的注释用
+    // // 行, ≥3 行的注释用块注释的规则自然成立.
     for (int i = 0; i < lines.size();) {
         const int indent = indentOf(lines.at(i));
         const QString body = lines.at(i).mid(indent);
@@ -1466,7 +1482,7 @@ void QmlFormatEngine::normalizeStandaloneComments(
             const int segIndent = indentOf(seg);
             QString text = seg.mid(segIndent).trimmed();
 
-            // 首段去掉 /* 或 /** 开头。
+            // 首段去掉 /* 或 /** 开头.
             if (s == 0) {
                 if (text.startsWith(QLatin1String("/**")))
                     text = text.mid(3).trimmed();
@@ -1474,17 +1490,17 @@ void QmlFormatEngine::normalizeStandaloneComments(
                     text = text.mid(2).trimmed();
             }
 
-            // 任意段都可能带闭合符（多行块注释的 */ 在末段），
-            // 必须先去闭合符再去行首装饰 *，否则 "*/" 会被拆成 "/"。
+            // 任意段都可能带闭合符(多行块注释的 */ 在末段),
+            // 必须先去闭合符再去行首装饰 *, 否则 "*/" 会被拆成 "/".
             while (text.endsWith(QLatin1String("*/")))
                 text = text.chopped(2).trimmed();
 
-            // 去掉正文行行首的 * 装饰（"/**" 首段已处理；中间段为 " * xxx"）。
+            // 去掉正文行行首的 * 装饰("/**" 首段已处理; 中间段为 " * xxx").
             if (s > 0 && text.startsWith(QLatin1Char('*')))
                 text = text.mid(1).trimmed();
 
             if (!text.isEmpty()) {
-                // 所有行统一用块注释整体缩进，不保留各段原有前导空白。
+                // 所有行统一用块注释整体缩进, 不保留各段原有前导空白.
                 commentLines.append(
                     QString(indent, QLatin1Char(' '))
                     + QLatin1String("// ")
@@ -1500,7 +1516,7 @@ void QmlFormatEngine::normalizeStandaloneComments(
         i += commentLines.size();
     }
 
-    // Pass 2: 连续 3 行及以上行注释转为块注释（格式 3），置于代码行行首。
+    // Pass 2: 连续 3 行及以上行注释转为块注释(格式 3), 置于代码行行首.
     for (int i = 0; i < lines.size();) {
         const QString trimmed = lines.at(i).trimmed();
 
@@ -1554,15 +1570,15 @@ void QmlFormatEngine::normalizeStandaloneComments(
 }
 
 void QmlFormatEngine::collapseSingleLineHandlers(
-    QStringList &lines) const
+    QStringList& lines) const
 {
-    const auto isHandlerHeader = [&](const QString &text) {
+    const auto isHandlerHeader = [&](const QString& text) {
         const QString trimmed = text.trimmed();
 
         if (!trimmed.endsWith(QLatin1String(": {")))
             return false;
 
-        const QString head = trimmed.chopped(2);   // 去掉 " {"
+        const QString head = trimmed.chopped(2);  // 去掉 " {"
         const int colon = head.lastIndexOf(QLatin1Char(':'));
 
         if (colon < 0)
@@ -1611,32 +1627,32 @@ void QmlFormatEngine::collapseSingleLineHandlers(
 }
 
 QString QmlFormatEngine::normalizeOperators(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
     QString result;
     bool first = true;
-    bool spaceBefore = false;       // 上一 token 要求下一 token 前留空格
+    bool spaceBefore = false;  // 上一 token 要求下一 token 前留空格
     bool previousIsOperator = false;
-    QmlTokenKind previousKind = QmlTokenKind::Unknown;
+    QML_TOKEN_KIND previousKind = QML_TOKEN_UNKNOWN;
     QString previousText;
     bool seenQuestion = false;
 
-    for (int i = line.firstToken;
-         i <= line.lastToken && i < tokens.size(); ++i) {
+    for (int i = line.mFirstToken;
+         i <= line.mLastToken && i < tokens.size(); ++i) {
 
-        const QmlToken &token = tokens.at(i);
+        const QmlToken& token = tokens.at(i);
 
-        if (token.kind == QmlTokenKind::Newline)
+        if (token.mKind == QML_TOKEN_NEWLINE)
             continue;
 
         const QString text = token.text(source);
         if (text.isEmpty())
             continue;
 
-        // 行末 // 注释：前 2 空格，后 1 空格接正文。
-        if (token.kind == QmlTokenKind::Comment
+        // 行末 // 注释: 前 2 空格, 后 1 空格接正文.
+        if (token.mKind == QML_TOKEN_COMMENT
             && text.startsWith(QLatin1String("//")) && !first) {
             while (result.endsWith(QLatin1Char(' ')))
                 result.chop(1);
@@ -1649,8 +1665,8 @@ QString QmlFormatEngine::normalizeOperators(
             continue;
         }
 
-        // 独立注释行（// 或 /* */）：仅替换中文标点，正文原样。
-        if (token.kind == QmlTokenKind::Comment) {
+        // 独立注释行(// 或 /* */): 仅替换中文标点, 正文原样.
+        if (token.mKind == QML_TOKEN_COMMENT) {
             result = normalizeCommentPunctuation(text);
             first = false;
             spaceBefore = false;
@@ -1658,33 +1674,33 @@ QString QmlFormatEngine::normalizeOperators(
             continue;
         }
 
-        // case 标签冒号贴前。
+        // case 标签冒号贴前.
         const bool isCaseColon =
-            token.kind == QmlTokenKind::Colon
-            && line.firstToken >= 0
-            && line.firstToken < tokens.size()
-            && tokens.at(line.firstToken).kind == QmlTokenKind::Identifier
-            && tokens.at(line.firstToken).text(source) == QLatin1String("case");
+            token.mKind == QML_TOKEN_COLON
+            && line.mFirstToken >= 0
+            && line.mFirstToken < tokens.size()
+            && tokens.at(line.mFirstToken).mKind == QML_TOKEN_IDENTIFIER
+            && tokens.at(line.mFirstToken).text(source) == QLatin1String("case");
 
-        // 三目冒号两侧空格；其余冒号（对象字面量键）贴前。
-        const bool isColon = token.kind == QmlTokenKind::Colon;
+        // 三目冒号两侧空格; 其余冒号(对象字面量键)贴前.
+        const bool isColon = token.mKind == QML_TOKEN_COLON;
         const bool isTernaryColon = isColon && seenQuestion && !isCaseColon;
 
         bool isOperator =
-            token.kind == QmlTokenKind::Operator || isTernaryColon;
+            token.mKind == QML_TOKEN_OPERATOR || isTernaryColon;
 
-        // 后置 ++ --：前一个是标识符/数字/右括号时贴前，不当二元运算符。
+        // 后置 ++ --: 前一个是标识符/数字/右括号时贴前, 不当二元运算符.
         const bool isPostfixIncDec =
             (text == QLatin1String("++") || text == QLatin1String("--"))
-            && (previousKind == QmlTokenKind::Identifier
-                || previousKind == QmlTokenKind::Number
-                || previousKind == QmlTokenKind::RightParen
-                || previousKind == QmlTokenKind::RightBracket);
+            && (previousKind == QML_TOKEN_IDENTIFIER
+                || previousKind == QML_TOKEN_NUMBER
+                || previousKind == QML_TOKEN_RIGHT_PAREN
+                || previousKind == QML_TOKEN_RIGHT_BRACKET);
 
         if (isPostfixIncDec)
             isOperator = false;
 
-        // 贴前一个 token、当前 token 前不加空格的类型。
+        // 贴前一个 token, 当前 token 前不加空格的类型.
         const bool attachBefore =
             text == QLatin1String(".")
             || text == QLatin1String("(")
@@ -1697,10 +1713,10 @@ QString QmlFormatEngine::normalizeOperators(
             || isCaseColon
             || (isColon && !isTernaryColon);
 
-        // 控制关键字后跟 '(' 留空格：if (x)、for (...)。
+        // 控制关键字后跟 '(' 留空格: if (x), for (...).
         const bool controlParen =
             text == QLatin1String("(")
-            && previousKind == QmlTokenKind::Identifier
+            && previousKind == QML_TOKEN_IDENTIFIER
             && (previousText == QLatin1String("if")
                 || previousText == QLatin1String("for")
                 || previousText == QLatin1String("while")
@@ -1725,7 +1741,7 @@ QString QmlFormatEngine::normalizeOperators(
             result += text;
         }
 
-        // 决定下一 token 前是否留空格。
+        // 决定下一 token 前是否留空格.
         if (isCaseColon || (isColon && !isTernaryColon)
             || isPostfixIncDec) {
             while (result.endsWith(QLatin1Char(' ')))
@@ -1743,7 +1759,7 @@ QString QmlFormatEngine::normalizeOperators(
         }
 
         previousIsOperator = isOperator;
-        previousKind = token.kind;
+        previousKind = token.mKind;
         previousText = text;
 
         if (text == QLatin1String("?"))
@@ -1761,35 +1777,35 @@ QString QmlFormatEngine::normalizeOperators(
 }
 
 QVector<QmlUnwrappedLine> QmlFormatEngine::mergeTernaryContinuationLines(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QVector<QmlUnwrappedLine> &lines) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QVector<QmlUnwrappedLine>& lines) const
 {
     QVector<QmlUnwrappedLine> result;
 
-    for (const QmlUnwrappedLine &line : lines) {
+    for (const QmlUnwrappedLine& line : lines) {
         bool merged = false;
 
         if (!result.isEmpty()
-            && !result.last().containsComment
-            && !line.containsComment
-            && line.firstToken >= 0
-            && line.firstToken < tokens.size()) {
+            && !result.last().mContainsComment
+            && !line.mContainsComment
+            && line.mFirstToken >= 0
+            && line.mFirstToken < tokens.size()) {
 
-            const QmlToken &first = tokens.at(line.firstToken);
+            const QmlToken& first = tokens.at(line.mFirstToken);
             const QString text = first.text(source);
             const int pending =
                 pendingTernaryCount(source, tokens, result.last());
 
             const bool startsWithQuestion =
-                first.kind == QmlTokenKind::Operator
+                first.mKind == QML_TOKEN_OPERATOR
                 && text == QLatin1String("?");
 
-            // ':' 续行必须落在尚未闭合的 '?' 之后；
-            // '?' 续行允许接在属性绑定 / 赋值 / return 行（条件已写完）之后。
+            // ':' 续行必须落在尚未闭合的 '?' 之后;
+            // '?' 续行允许接在属性绑定 / 赋值 / return 行(条件已写完)之后.
             bool continuation = false;
 
-            if (first.kind == QmlTokenKind::Colon && pending > 0)
+            if (first.mKind == QML_TOKEN_COLON && pending > 0)
                 continuation = true;
             else if (startsWithQuestion
                      && (pending > 0
@@ -1802,11 +1818,11 @@ QVector<QmlUnwrappedLine> QmlFormatEngine::mergeTernaryContinuationLines(
                 continuation = true;
 
             if (continuation) {
-                QmlUnwrappedLine &target = result.last();
-                target.lastToken = line.lastToken;
-                target.endOffset = line.endOffset;
-                target.containsComment =
-                    target.containsComment || line.containsComment;
+                QmlUnwrappedLine& target = result.last();
+                target.mLastToken = line.mLastToken;
+                target.mEndOffset = line.mEndOffset;
+                target.mContainsComment =
+                    target.mContainsComment || line.mContainsComment;
                 merged = true;
             }
         }
@@ -1819,25 +1835,25 @@ QVector<QmlUnwrappedLine> QmlFormatEngine::mergeTernaryContinuationLines(
 }
 
 QStringList QmlFormatEngine::formatTernaryLine(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line,
-    const QmlFormatOptions &options) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line,
+    const QmlFormatOptions& options) const
 {
     QVector<int> sig;
     QString trailingComment;
     bool sawSignificantAfterComment = false;
     int lastCommentToken = -1;
 
-    for (int i = line.firstToken;
-         i <= line.lastToken && i < tokens.size(); ++i) {
+    for (int i = line.mFirstToken;
+         i <= line.mLastToken && i < tokens.size(); ++i) {
 
-        const QmlToken &token = tokens.at(i);
+        const QmlToken& token = tokens.at(i);
 
-        if (token.kind == QmlTokenKind::Newline)
+        if (token.mKind == QML_TOKEN_NEWLINE)
             continue;
 
-        if (token.kind == QmlTokenKind::Comment) {
+        if (token.mKind == QML_TOKEN_COMMENT) {
             lastCommentToken = i;
             sawSignificantAfterComment = false;
             continue;
@@ -1852,11 +1868,11 @@ QStringList QmlFormatEngine::formatTernaryLine(
     if (sig.isEmpty())
         return QStringList();
 
-    // 注释夹在表达式中间时交给原有逐行逻辑，避免丢失。
+    // 注释夹在表达式中间时交给原有逐行逻辑, 避免丢失.
     if (lastCommentToken >= 0 && sawSignificantAfterComment)
         return QStringList();
 
-    // 行末 // 注释保留，统一为"前 2 空格、// 后 1 空格接正文"。
+    // 行末 // 注释保留, 统一为"前 2 空格, // 后 1 空格接正文".
     if (lastCommentToken >= 0) {
         const QString commentText =
             tokens.at(lastCommentToken).text(source);
@@ -1865,58 +1881,58 @@ QStringList QmlFormatEngine::formatTernaryLine(
             trailingComment = QLatin1String("  ")
                 + normalizeCommentText(commentText);
         } else {
-            // 块注释不在三目行内重排，交给原有逻辑。
+            // 块注释不在三目行内重排, 交给原有逻辑.
             return QStringList();
         }
     }
 
-    // 行末分号去掉（与 rebuildPropertyLine 一致）。
+    // 行末分号去掉(与 rebuildPropertyLine 一致).
     while (!sig.isEmpty()
-           && tokens.at(sig.last()).kind == QmlTokenKind::Semicolon) {
+           && tokens.at(sig.last()).mKind == QML_TOKEN_SEMICOLON) {
         sig.removeLast();
     }
 
     if (sig.isEmpty())
         return QStringList();
 
-    // 含顶层 '{' 的行不按三目拆（对象/块声明交给原有逻辑）。
+    // 含顶层 '{' 的行不按三目拆(对象/块声明交给原有逻辑).
     {
         int depth = 0;
 
         for (int p = 0; p < sig.size(); ++p) {
-            const QmlTokenKind kind = tokens.at(sig.at(p)).kind;
+            const QML_TOKEN_KIND kind = tokens.at(sig.at(p)).mKind;
 
-            if (kind == QmlTokenKind::LeftBrace) {
+            if (kind == QML_TOKEN_LEFT_BRACE) {
                 if (depth == 0)
                     return QStringList();
                 ++depth;
-            } else if (kind == QmlTokenKind::LeftParen
-                       || kind == QmlTokenKind::LeftBracket) {
+            } else if (kind == QML_TOKEN_LEFT_PAREN
+                       || kind == QML_TOKEN_LEFT_BRACKET) {
                 ++depth;
-            } else if (kind == QmlTokenKind::RightParen
-                       || kind == QmlTokenKind::RightBracket
-                       || kind == QmlTokenKind::RightBrace) {
+            } else if (kind == QML_TOKEN_RIGHT_PAREN
+                       || kind == QML_TOKEN_RIGHT_BRACKET
+                       || kind == QML_TOKEN_RIGHT_BRACE) {
                 --depth;
             }
         }
     }
 
-    // 找顶层 '?'。
+    // 找顶层 '?'.
     int questionPos = -1;
     {
         int depth = 0;
 
         for (int p = 0; p < sig.size(); ++p) {
-            const QmlToken &token = tokens.at(sig.at(p));
+            const QmlToken& token = tokens.at(sig.at(p));
 
-            if (token.kind == QmlTokenKind::LeftParen
-                || token.kind == QmlTokenKind::LeftBracket) {
+            if (token.mKind == QML_TOKEN_LEFT_PAREN
+                || token.mKind == QML_TOKEN_LEFT_BRACKET) {
                 ++depth;
-            } else if (token.kind == QmlTokenKind::RightParen
-                       || token.kind == QmlTokenKind::RightBracket) {
+            } else if (token.mKind == QML_TOKEN_RIGHT_PAREN
+                       || token.mKind == QML_TOKEN_RIGHT_BRACKET) {
                 --depth;
             } else if (depth == 0
-                       && token.kind == QmlTokenKind::Operator
+                       && token.mKind == QML_TOKEN_OPERATOR
                        && token.text(source) == QLatin1String("?")) {
                 questionPos = p;
                 break;
@@ -1927,28 +1943,28 @@ QStringList QmlFormatEngine::formatTernaryLine(
     if (questionPos < 0)
         return QStringList();
 
-    // 找与 '?' 配对的顶层 ':'（支持嵌套三目）。
+    // 找与 '?' 配对的顶层 ':'(支持嵌套三目).
     int colonPos = -1;
     {
         int depth = 0;
         int pendingQuestions = 1;
 
         for (int p = questionPos + 1; p < sig.size(); ++p) {
-            const QmlToken &token = tokens.at(sig.at(p));
+            const QmlToken& token = tokens.at(sig.at(p));
 
-            if (token.kind == QmlTokenKind::LeftParen
-                || token.kind == QmlTokenKind::LeftBracket
-                || token.kind == QmlTokenKind::LeftBrace) {
+            if (token.mKind == QML_TOKEN_LEFT_PAREN
+                || token.mKind == QML_TOKEN_LEFT_BRACKET
+                || token.mKind == QML_TOKEN_LEFT_BRACE) {
                 ++depth;
-            } else if (token.kind == QmlTokenKind::RightParen
-                       || token.kind == QmlTokenKind::RightBracket
-                       || token.kind == QmlTokenKind::RightBrace) {
+            } else if (token.mKind == QML_TOKEN_RIGHT_PAREN
+                       || token.mKind == QML_TOKEN_RIGHT_BRACKET
+                       || token.mKind == QML_TOKEN_RIGHT_BRACE) {
                 --depth;
             } else if (depth == 0
-                       && token.kind == QmlTokenKind::Operator
+                       && token.mKind == QML_TOKEN_OPERATOR
                        && token.text(source) == QLatin1String("?")) {
                 ++pendingQuestions;
-            } else if (depth == 0 && token.kind == QmlTokenKind::Colon) {
+            } else if (depth == 0 && token.mKind == QML_TOKEN_COLON) {
                 --pendingQuestions;
 
                 if (pendingQuestions == 0) {
@@ -1962,26 +1978,26 @@ QStringList QmlFormatEngine::formatTernaryLine(
     if (colonPos < 0)
         return QStringList();
 
-    // 条件段之前的前缀：属性冒号（text: ...）、赋值（var x = ...）或 return。
+    // 条件段之前的前缀: 属性冒号(text: ...), 赋值(var x = ...)或 return.
     int prefixEndPos = -1;
     {
         int depth = 0;
 
         for (int p = 0; p < questionPos; ++p) {
-            const QmlToken &token = tokens.at(sig.at(p));
+            const QmlToken& token = tokens.at(sig.at(p));
 
-            if (token.kind == QmlTokenKind::LeftParen
-                || token.kind == QmlTokenKind::LeftBracket) {
+            if (token.mKind == QML_TOKEN_LEFT_PAREN
+                || token.mKind == QML_TOKEN_LEFT_BRACKET) {
                 ++depth;
-            } else if (token.kind == QmlTokenKind::RightParen
-                       || token.kind == QmlTokenKind::RightBracket) {
+            } else if (token.mKind == QML_TOKEN_RIGHT_PAREN
+                       || token.mKind == QML_TOKEN_RIGHT_BRACKET) {
                 --depth;
             } else if (depth == 0) {
-                if (token.kind == QmlTokenKind::Colon
-                    || (token.kind == QmlTokenKind::Operator
+                if (token.mKind == QML_TOKEN_COLON
+                    || (token.mKind == QML_TOKEN_OPERATOR
                         && token.text(source) == QLatin1String("="))) {
                     prefixEndPos = p;
-                } else if (token.kind == QmlTokenKind::Identifier
+                } else if (token.mKind == QML_TOKEN_IDENTIFIER
                            && token.text(source) == QLatin1String("return")) {
                     prefixEndPos = p;
                 }
@@ -1999,7 +2015,7 @@ QStringList QmlFormatEngine::formatTernaryLine(
         conditionStartPos = prefixEndPos + 1;
     }
 
-    const QString indent = makeIndent(line.indentLevel, options);
+    const QString indent = makeIndent(line.mIndentLevel, options);
 
     struct SegmentResult
     {
@@ -2007,7 +2023,7 @@ QStringList QmlFormatEngine::formatTernaryLine(
         bool hasArithmetic = false;
     };
 
-    // 把一段（已确定不含顶层 '?'/':'）渲染为字符串，含顶层计算式则加括号。
+    // 把一段(已确定不含顶层 '?'/':')渲染为字符串, 含顶层计算式则加括号.
     const auto renderSegment = [&](int from, int to) -> SegmentResult {
         if (from > to)
             return SegmentResult();
@@ -2022,10 +2038,10 @@ QStringList QmlFormatEngine::formatTernaryLine(
         return result;
     };
 
-    // 条件段加括号：条件自身或任一分支含计算式时都需要，
-    // 若条件段已被 wrapArithmeticEntries 包过括号则不重复包裹。
-    const auto parenthesizeCondition = [&](const SegmentResult &condition,
-                                           const QString &rawCondition) -> QString {
+    // 条件段加括号: 条件自身或任一分支含计算式时都需要,
+    // 若条件段已被 wrapArithmeticEntries 包过括号则不重复包裹.
+    const auto parenthesizeCondition = [&](const SegmentResult& condition,
+                                           const QString& rawCondition) -> QString {
         if (condition.hasArithmetic
             || rawCondition.startsWith(QLatin1String("(")))
             return condition.text;
@@ -2034,23 +2050,23 @@ QStringList QmlFormatEngine::formatTernaryLine(
             + QLatin1Char(')');
     };
 
-    // 找 sig 中 [from, to] 的顶层 '?'（链式三目用）。
+    // 找 sig 中 [from, to] 的顶层 '?'(链式三目用).
     const auto findTopQuestion = [&](int from, int to) {
         int depth = 0;
 
         for (int p = from; p <= to && p < sig.size(); ++p) {
-            const QmlToken &token = tokens.at(sig.at(p));
+            const QmlToken& token = tokens.at(sig.at(p));
 
-            if (token.kind == QmlTokenKind::LeftParen
-                || token.kind == QmlTokenKind::LeftBracket
-                || token.kind == QmlTokenKind::LeftBrace) {
+            if (token.mKind == QML_TOKEN_LEFT_PAREN
+                || token.mKind == QML_TOKEN_LEFT_BRACKET
+                || token.mKind == QML_TOKEN_LEFT_BRACE) {
                 ++depth;
-            } else if (token.kind == QmlTokenKind::RightParen
-                       || token.kind == QmlTokenKind::RightBracket
-                       || token.kind == QmlTokenKind::RightBrace) {
+            } else if (token.mKind == QML_TOKEN_RIGHT_PAREN
+                       || token.mKind == QML_TOKEN_RIGHT_BRACKET
+                       || token.mKind == QML_TOKEN_RIGHT_BRACE) {
                 --depth;
             } else if (depth == 0
-                       && token.kind == QmlTokenKind::Operator
+                       && token.mKind == QML_TOKEN_OPERATOR
                        && token.text(source) == QLatin1String("?")) {
                 return p;
             }
@@ -2071,7 +2087,7 @@ QStringList QmlFormatEngine::formatTernaryLine(
         const SegmentResult trueBranch =
             renderSegment(questionPos + 1, colonPos - 1);
 
-        // 假分支本身是三目时，新三目另起一行；此处先探明边界。
+        // 假分支本身是三目时, 新三目另起一行; 此处先探明边界.
         int nestedQuestion = findTopQuestion(falseStart, sig.size() - 1);
         int nestedColon = -1;
         const bool hasNested = nestedQuestion >= 0
@@ -2079,13 +2095,13 @@ QStringList QmlFormatEngine::formatTernaryLine(
                                    falseStart, sig.size() - 1,
                                    &nestedQuestion, &nestedColon);
 
-        // 末级假分支文本（链式时 falseStart..末尾即为最后一段）。
+        // 末级假分支文本(链式时 falseStart..末尾即为最后一段).
         const SegmentResult falseBranch = renderSegment(
             falseStart,
             hasNested ? nestedQuestion - 1 : sig.size() - 1);
 
-        // 判断整个三目表达式（所有分支）是否含计算式，
-        // 任一部分含计算式时条件判定都需要加括号。
+        // 判断整个三目表达式(所有分支)是否含计算式,
+        // 任一部分含计算式时条件判定都需要加括号.
         const bool anyArithmetic = condition.hasArithmetic
             || trueBranch.hasArithmetic
             || falseBranch.hasArithmetic;
@@ -2099,7 +2115,7 @@ QStringList QmlFormatEngine::formatTernaryLine(
         if (anyArithmetic)
             conditionText = parenthesizeCondition(condition, rawCondition);
 
-        // 本级 '?' 所在列；末级换行时 ':' 对齐到该列。
+        // 本级 '?' 所在列; 末级换行时 ':' 对齐到该列.
         const int questionColumn =
             linePrefix.size() + conditionText.size() + 1;
 
@@ -2107,11 +2123,11 @@ QStringList QmlFormatEngine::formatTernaryLine(
             + trueBranch.text;
 
         if (hasNested) {
-            // 链式三目：本行以 ':' 收尾，下一行是新的条件三目。
+            // 链式三目: 本行以 ':' 收尾, 下一行是新的条件三目.
             line += QLatin1String(" :");
             result.append(line);
 
-            // 新条件与首个条件左对齐。
+            // 新条件与首个条件左对齐.
             linePrefix = QString(conditionColumn, QLatin1Char(' '));
             conditionStartPos = falseStart;
             questionPos = nestedQuestion;
@@ -2121,8 +2137,8 @@ QStringList QmlFormatEngine::formatTernaryLine(
             continue;
         }
 
-        // 末级三目：'?' 与真分支同行；':' 作为行首与 '?' 对齐，
-        // 假分支跟在 ':' 后。链式的末级始终换行，单级仅在分支过长时换行。
+        // 末级三目: '?' 与真分支同行; ':' 作为行首与 '?' 对齐,
+        // 假分支跟在 ':' 后. 链式的末级始终换行, 单级仅在分支过长时换行.
         const QString falseText = falseBranch.text;
 
         constexpr int kTernaryWrapLength = 20;
@@ -2148,35 +2164,35 @@ QStringList QmlFormatEngine::formatTernaryLine(
 }
 
 QVector<QmlUnwrappedLine> QmlFormatEngine::reorderLines(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QVector<QmlUnwrappedLine> &lines) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QVector<QmlUnwrappedLine>& lines) const
 {
-    const auto isCommentLine = [&](const QmlUnwrappedLine &ln) {
-        return ln.firstToken >= 0
-            && ln.firstToken < tokens.size()
-            && tokens.at(ln.firstToken).kind == QmlTokenKind::Comment;
+    const auto isCommentLine = [&](const QmlUnwrappedLine& ln) {
+        return ln.mFirstToken >= 0
+            && ln.mFirstToken < tokens.size()
+            && tokens.at(ln.mFirstToken).mKind == QML_TOKEN_COMMENT;
     };
 
-    const auto isCloseBraceLine = [&](const QmlUnwrappedLine &ln) {
-        return ln.firstToken >= 0
-            && ln.firstToken == ln.lastToken
-            && tokens.at(ln.firstToken).kind == QmlTokenKind::RightBrace;
+    const auto isCloseBraceLine = [&](const QmlUnwrappedLine& ln) {
+        return ln.mFirstToken >= 0
+            && ln.mFirstToken == ln.mLastToken
+            && tokens.at(ln.mFirstToken).mKind == QML_TOKEN_RIGHT_BRACE;
     };
 
-    const auto opensBlock = [&](const QmlUnwrappedLine &ln) {
-        for (int i = ln.lastToken; i >= ln.firstToken; --i) {
+    const auto opensBlock = [&](const QmlUnwrappedLine& ln) {
+        for (int i = ln.mLastToken; i >= ln.mFirstToken; --i) {
             if (i < 0 || i >= tokens.size())
                 return false;
 
-            const QmlTokenKind kind = tokens.at(i).kind;
+            const QML_TOKEN_KIND kind = tokens.at(i).mKind;
 
-            if (kind == QmlTokenKind::Newline
-                || kind == QmlTokenKind::Comment) {
+            if (kind == QML_TOKEN_NEWLINE
+                || kind == QML_TOKEN_COMMENT) {
                 continue;
             }
 
-            return kind == QmlTokenKind::LeftBrace;
+            return kind == QML_TOKEN_LEFT_BRACE;
         }
 
         return false;
@@ -2184,38 +2200,38 @@ QVector<QmlUnwrappedLine> QmlFormatEngine::reorderLines(
 
     struct LineUnit
     {
-        int key = 3;
-        int seq = 0;
-        QVector<QmlUnwrappedLine> lines;
+        qint32 mKey = 3;
+        qint32 mSeq = 0;
+        QVector<QmlUnwrappedLine> mLines;
     };
 
     QVector<LineUnit> units;
     int i = 0;
 
     while (i < lines.size()) {
-        const int indent = lines.at(i).indentLevel;
+        const int indent = lines.at(i).mIndentLevel;
         int j = i + 1;
 
-        while (j < lines.size() && lines.at(j).indentLevel > indent)
+        while (j < lines.size() && lines.at(j).mIndentLevel > indent)
             ++j;
 
         if (opensBlock(lines.at(i))
             && j < lines.size()
-            && lines.at(j).indentLevel == indent
+            && lines.at(j).mIndentLevel == indent
             && isCloseBraceLine(lines.at(j))) {
             ++j;
         }
 
-        // 注释行粘到紧随其后的单元，避免与所注释的属性分离。
+        // 注释行粘到紧随其后的单元, 避免与所注释的属性分离.
         if (isCommentLine(lines.at(i)) && j == i + 1
             && j < lines.size()) {
             int k = j + 1;
-            while (k < lines.size() && lines.at(k).indentLevel > indent)
+            while (k < lines.size() && lines.at(k).mIndentLevel > indent)
                 ++k;
 
             if (opensBlock(lines.at(j))
                 && k < lines.size()
-                && lines.at(k).indentLevel == indent
+                && lines.at(k).mIndentLevel == indent
                 && isCloseBraceLine(lines.at(k))) {
                 ++k;
             }
@@ -2224,24 +2240,26 @@ QVector<QmlUnwrappedLine> QmlFormatEngine::reorderLines(
         }
 
         LineUnit unit;
-        unit.key = propertyOrder(source, tokens, lines.at(i));
-        unit.seq = units.size();
+        unit.mKey = propertyOrder(source, tokens, lines.at(i));
+        unit.mSeq = units.size();
 
         for (int p = i; p < j && p < lines.size(); ++p)
-            unit.lines.append(lines.at(p));
+            unit.mLines.append(lines.at(p));
 
         units.append(unit);
         i = j;
     }
 
-    // 多行块（lines.size() > 1）作为屏障：块本身不移动，
-    // 只在相邻块之间的单行属性段内按类别稳定排序，
-    // 避免 Item/handler/function 块被重排进别的块内部。
+    /**
+     * 多行块(lines.size() > 1)作为屏障: 块本身不移动,
+     * 只在相邻块之间的单行属性段内按类别稳定排序,
+     * 避免 Item/handler/function 块被重排进别的块内部.
+     */
     int segStart = 0;
 
     for (int a = 0; a <= units.size(); ++a) {
         const bool barrier =
-            a == units.size() || units.at(a).lines.size() > 1;
+            a == units.size() || units.at(a).mLines.size() > 1;
 
         if (!barrier)
             continue;
@@ -2250,7 +2268,7 @@ QVector<QmlUnwrappedLine> QmlFormatEngine::reorderLines(
             LineUnit current = units.at(x);
             int y = x - 1;
 
-            while (y >= segStart && units.at(y).key > current.key) {
+            while (y >= segStart && units.at(y).mKey > current.mKey) {
                 units[y + 1] = units.at(y);
                 --y;
             }
@@ -2263,8 +2281,8 @@ QVector<QmlUnwrappedLine> QmlFormatEngine::reorderLines(
 
     QVector<QmlUnwrappedLine> result;
 
-    for (const LineUnit &unit : units) {
-        for (const QmlUnwrappedLine &ln : unit.lines)
+    for (const LineUnit& unit : units) {
+        for (const QmlUnwrappedLine& ln : unit.mLines)
             result.append(ln);
     }
 
@@ -2272,9 +2290,9 @@ QVector<QmlUnwrappedLine> QmlFormatEngine::reorderLines(
 }
 
 QString QmlFormatEngine::rebuildPropertyLine(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
     QString result;
     QString previous;
@@ -2282,37 +2300,39 @@ QString QmlFormatEngine::rebuildPropertyLine(
     bool seenFirstColon = false;
     bool seenQuestion = false;
 
-    for (int i = line.firstToken;
-         i <= line.lastToken && i < tokens.size(); ++i) {
+    for (int i = line.mFirstToken;
+         i <= line.mLastToken && i < tokens.size(); ++i) {
 
-        const QmlToken &token = tokens.at(i);
+        const QmlToken& token = tokens.at(i);
 
-        if (token.kind == QmlTokenKind::Newline)
+        if (token.mKind == QML_TOKEN_NEWLINE)
             continue;
 
         const QString text = token.text(source);
         if (text.isEmpty())
             continue;
 
-        // 行尾 // 注释：前 2 空格、// 后 1 空格接正文。
-        if (token.kind == QmlTokenKind::Comment
+        // 行尾 // 注释: 前 2 空格, // 后 1 空格接正文.
+        if (token.mKind == QML_TOKEN_COMMENT
             && text.startsWith(QLatin1String("//"))) {
             while (result.endsWith(QLatin1Char(' ')))
                 result.chop(1);
 
             result += QLatin1String("  ")
                 + normalizeCommentText(text);
+
             return result;
         }
 
-        // 行尾 /* */ 块注释：与代码间隔 2 空格，符号与正文固定 1 空格。
-        // 多行块注释按段逐个规范，保留内部换行与后续行的原始缩进。
-        if (token.kind == QmlTokenKind::Comment) {
+        // 行尾 /* */ 块注释: 与代码间隔 2 空格, 符号与正文固定 1 空格.
+        // 多行块注释按段逐个规范, 保留内部换行与后续行的原始缩进.
+        if (token.mKind == QML_TOKEN_COMMENT) {
             while (result.endsWith(QLatin1Char(' ')))
                 result.chop(1);
 
             result += QLatin1String("  ");
             result += normalizeBlockComment(text);
+
             return result;
         }
 
@@ -2325,11 +2345,11 @@ QString QmlFormatEngine::rebuildPropertyLine(
             result += text;
         } else if (text == QLatin1String(":")) {
             if (!seenFirstColon) {
-                // 属性名冒号贴前。
+                // 属性名冒号贴前.
                 result += text;
                 seenFirstColon = true;
             } else if (seenQuestion) {
-                // 三目冒号：前 1 空格，后由下一 token 补。
+                // 三目冒号: 前 1 空格, 后由下一 token 补.
                 while (result.endsWith(QLatin1Char(' ')))
                     result.chop(1);
                 result += QLatin1String(" :");
@@ -2345,12 +2365,12 @@ QString QmlFormatEngine::rebuildPropertyLine(
                    || text == QLatin1String("]")
                    || text == QLatin1String(",")
                    || text == QLatin1String(";")) {
-            // 括号、逗号、分号贴前一个 token
+            // 括号, 逗号, 分号贴前一个 token
             result += text;
         } else if (previous == QLatin1String("(")
                    || previous == QLatin1String("[")
                    || previous == QLatin1String(",")) {
-            // 逗号后固定 1 空格；'(' '[' 内侧不加空格。
+            // 逗号后固定 1 空格; '(' '[' 内侧不加空格.
             if (previous == QLatin1String("(")
                 || previous == QLatin1String("[")) {
                 result += text;
@@ -2388,17 +2408,17 @@ QString QmlFormatEngine::rebuildPropertyLine(
 }
 
 QString QmlFormatEngine::normalizeBraceLine(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
-    // 复用 normalizeOperators 的标点/运算符规则，花括号单独处理。
+    // 复用 normalizeOperators 的标点/运算符规则, 花括号单独处理.
     int firstBrace = -1;
 
-    for (int i = line.firstToken;
-         i <= line.lastToken && i < tokens.size(); ++i) {
+    for (int i = line.mFirstToken;
+         i <= line.mLastToken && i < tokens.size(); ++i) {
 
-        if (tokens.at(i).kind == QmlTokenKind::LeftBrace) {
+        if (tokens.at(i).mKind == QML_TOKEN_LEFT_BRACE) {
             firstBrace = i;
             break;
         }
@@ -2408,19 +2428,19 @@ QString QmlFormatEngine::normalizeBraceLine(
         return normalizeOperators(source, tokens, line);
 
     QmlUnwrappedLine beforeBrace = line;
-    beforeBrace.lastToken = firstBrace - 1;
+    beforeBrace.mLastToken = firstBrace - 1;
     QString result = normalizeOperators(source, tokens, beforeBrace);
 
     result += QLatin1String(" {");
 
     QmlUnwrappedLine afterBrace = line;
-    afterBrace.firstToken = firstBrace + 1;
+    afterBrace.mFirstToken = firstBrace + 1;
     QString tail = normalizeOperators(source, tokens, afterBrace);
 
     if (!tail.isEmpty())
         result += QLatin1Char(' ') + tail;
 
-    // '}' 紧贴前一个 token。
+    // '}' 紧贴前一个 token.
     while (result.endsWith(QLatin1String(" }"))) {
         result.chop(2);
         result += QLatin1Char('}');
@@ -2430,30 +2450,30 @@ QString QmlFormatEngine::normalizeBraceLine(
 }
 
 int QmlFormatEngine::importBlockIndex(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
-    for (int i = line.firstToken + 1;
-         i <= line.lastToken && i < tokens.size(); ++i) {
+    for (int i = line.mFirstToken + 1;
+         i <= line.mLastToken && i < tokens.size(); ++i) {
 
-        const QmlToken &token = tokens.at(i);
+        const QmlToken& token = tokens.at(i);
 
-        if (token.kind == QmlTokenKind::Newline
-            || token.kind == QmlTokenKind::Comment) {
+        if (token.mKind == QML_TOKEN_NEWLINE
+            || token.mKind == QML_TOKEN_COMMENT) {
             continue;
         }
 
         // 字符串形式的路径 import → 项目 QML 文件夹
-        if (token.kind == QmlTokenKind::String
-            || token.kind == QmlTokenKind::TemplateString) {
+        if (token.mKind == QML_TOKEN_STRING
+            || token.mKind == QML_TOKEN_TEMPLATE_STRING) {
             return ImportBlockProjectQml;
         }
 
-        if (token.kind == QmlTokenKind::Identifier) {
+        if (token.mKind == QML_TOKEN_IDENTIFIER) {
             return token.text(source).startsWith(QLatin1String("Qt"))
-                     ? ImportBlockLibrary     // Qt 开头的库模块
-                     : ImportBlockCpp;        // C++ 自定义模块
+                     ? ImportBlockLibrary  // Qt 开头的库模块
+                     : ImportBlockCpp;  // C++ 自定义模块
         }
 
         return ImportBlockCpp;
@@ -2463,20 +2483,20 @@ int QmlFormatEngine::importBlockIndex(
 }
 
 QString QmlFormatEngine::rebuildImportLine(
-    const QString &source,
-    const QVector<QmlToken> &tokens,
-    const QmlUnwrappedLine &line) const
+    const QString& source,
+    const QVector<QmlToken>& tokens,
+    const QmlUnwrappedLine& line) const
 {
     QString result;
     QString previous;
     bool first = true;
 
-    for (int i = line.firstToken;
-         i <= line.lastToken && i < tokens.size(); ++i) {
+    for (int i = line.mFirstToken;
+         i <= line.mLastToken && i < tokens.size(); ++i) {
 
-        const QmlToken &token = tokens.at(i);
+        const QmlToken& token = tokens.at(i);
 
-        if (token.kind == QmlTokenKind::Newline)
+        if (token.mKind == QML_TOKEN_NEWLINE)
             continue;
 
         const QString text = token.text(source);
@@ -2499,3 +2519,5 @@ QString QmlFormatEngine::rebuildImportLine(
 
     return result;
 }
+
+}  // namespace QmlFormatSelection

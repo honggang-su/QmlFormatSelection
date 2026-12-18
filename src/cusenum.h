@@ -1,0 +1,44 @@
+#ifndef CUSENUM_H
+#define CUSENUM_H
+
+
+enum QML_BRACE_KIND {
+    UNKNOW,
+    QML_OBJECT,  // QML 对象, 例如 Rectangle { }
+    QML_BINDING,  // QML 分组属性块, 例如 anchors { }
+    JAVA_SCRIPT_BLOCK,  // JavaScript 代码块, 例如 function() { }
+    JAVA_SCRIPT_OBJECT  // JavaScript 对象字面量, 例如 ({ x: 10 })
+};
+
+enum QML_TOKEN_KIND {
+    QML_TOKEN_UNKNOWN = 0,
+
+    QML_TOKEN_IDENTIFIER,
+    QML_TOKEN_NUMBER,
+    QML_TOKEN_STRING,
+    QML_TOKEN_TEMPLATE_STRING,
+    QML_TOKEN_REGEX_LITERAL,
+
+    QML_TOKEN_OPERATOR,
+
+    QML_TOKEN_LEFT_BRACE,
+    QML_TOKEN_RIGHT_BRACE,
+
+    QML_TOKEN_LEFT_BRACKET,
+    QML_TOKEN_RIGHT_BRACKET,
+
+    QML_TOKEN_LEFT_PAREN,
+    QML_TOKEN_RIGHT_PAREN,
+
+    QML_TOKEN_COLON,
+    QML_TOKEN_SEMICOLON,
+    QML_TOKEN_COMMA,
+    QML_TOKEN_DOT,
+
+    QML_TOKEN_COMMENT,
+    QML_TOKEN_NEWLINE,
+
+    QML_TOKEN_END_OF_FILE
+};
+
+#endif  // CUSENUM_H

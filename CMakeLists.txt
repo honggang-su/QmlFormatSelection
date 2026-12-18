@@ -46,27 +46,25 @@ add_qtc_plugin(QmlFormatSelection
         QtCreator::QmlJS
         QtCreator::Utils
     SOURCES
-        .github/workflows/build_cmake.yml
-        .github/workflows/README.md
         README.md
-        src/qmlformatselection.cpp
-        src/qmlformatselectionconstants.h
-        src/qmlformatselectiontr.h
+        src/qmlformatselectionplugin.cpp
+        src/qmlformatselectionplugin.h
 )
 
 target_sources(QmlFormatSelection
     PRIVATE
-        src/qmlformat/qmlformat.h src/qmlformat/qmlformat.cpp
-        src/qmlformat/qmllexer.h src/qmlformat/qmllexer.cpp
-        src/qmlformat/qmltokenparser.h
-        src/qmlformat/qmltokenparser.cpp
-        src/qmlformat/qmlunwrappedlinebuilder.h src/qmlformat/qmlunwrappedlinebuilder.cpp
-        src/qmlformat/qmlformatengine.h src/qmlformat/qmlformatengine.cpp
-        src/StressTest.qml
+        src/qmlformat.h src/qmlformat.cpp
+        src/qmllexer.h src/qmllexer.cpp
+        src/qmltokenparser.h src/qmltokenparser.cpp
+        src/qmlunwrappedlinebuilder.h src/qmlunwrappedlinebuilder.cpp
+        src/qmlformatengine.h src/qmlformatengine.cpp
+        test/StressTest.qml
+        src/cusenum.h
+        src/cusstruct.h
 )
 
 target_include_directories(QmlFormatSelection PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/qmlformat
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
 # Enable the Run button in Qt Creator

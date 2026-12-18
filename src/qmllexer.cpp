@@ -2,6 +2,9 @@
 
 #include "qmllexer.h"
 
+
+namespace QmlFormatSelection {
+
 namespace {
 
 class Scanner
@@ -12,7 +15,7 @@ public:
     {
     }
 
-    QmlLexResult run()
+    QmlLexResult run(void)
     {
         while (!atEnd()) {
             const QChar ch = current();
@@ -30,7 +33,7 @@ public:
             // 换行
             if (isNewline(ch)) {
                 advance();
-                addToken(QmlTokenKind::Newline, start, startLine, startColumn);
+                addToken(QML_TOKEN_NEWLINE, start, startLine, startColumn);
                 continue;
             }
 
@@ -89,21 +92,21 @@ public:
             // 未识别字符
             advance();
 
-            addToken(QmlTokenKind::Unknown, start, startLine, startColumn);
+            addToken(QML_TOKEN_UNKNOWN, start, startLine, startColumn);
         }
 
-        addToken(QmlTokenKind::EndOfFile, m_index, m_line, m_column);
+        addToken(QML_TOKEN_END_OF_FILE, m_index, m_line, m_column);
 
         return m_result;
     }
 
 private:
-    bool atEnd() const
+    bool atEnd(void) const
     {
         return m_index >= m_source.size();
     }
 
-    QChar current() const
+    QChar current(void) const
     {
         return atEnd() ? QChar() : m_source.at(m_index);
     }
@@ -139,7 +142,7 @@ private:
         return isIdentifierStart(ch) || ch.isDigit();
     }
 
-    void advance()
+    void advance(void)
     {
         if (atEnd()) {
             return;
@@ -156,6 +159,7 @@ private:
 
             ++m_line;
             m_column = 1;
+
             return;
         }
 
@@ -163,6 +167,7 @@ private:
             ++m_index;
             ++m_line;
             m_column = 1;
+
             return;
         }
 
@@ -170,29 +175,29 @@ private:
         ++m_column;
     }
 
-    void addToken(QmlTokenKind kind, int start, int line, int column)
+    void addToken(QML_TOKEN_KIND kind, int start, int line, int column)
     {
         QmlToken token;
 
-        token.kind = kind;
-        token.offset = start;
-        token.length = m_index - start;
-        token.line = line;
-        token.column = column;
+        token.mKind = kind;
+        token.mOffset = start;
+        token.mLength = m_index - start;
+        token.mLine = line;
+        token.mColumn = column;
 
-        m_result.tokens.append(token);
+        m_result.mTokens.append(token);
     }
 
     void addError(int offset, int line, int column, const QString& message)
     {
         QmlLexError error;
 
-        error.offset = offset;
-        error.line = line;
-        error.column = column;
-        error.message = message;
+        error.mOffset = offset;
+        error.mLine = line;
+        error.mColumn = column;
+        error.mMessage = message;
 
-        m_result.errors.append(error);
+        m_result.mErrors.append(error);
     }
 
     void scanIdentifier(int start, int line, int column)
@@ -203,12 +208,12 @@ private:
             advance();
         }
 
-        addToken(QmlTokenKind::Identifier, start, line, column);
+        addToken(QML_TOKEN_IDENTIFIER, start, line, column);
     }
 
     void scanNumber(int start, int line, int column)
     {
-        // 十六进制、二进制、八进制
+        // 十六进制, 二进制, 八进制
         if (current() == QLatin1Char('0')) {
             const QChar prefix = peek(1);
 
@@ -223,7 +228,8 @@ private:
                     advance();
                 }
 
-                addToken(QmlTokenKind::Number, start, line, column);
+                addToken(QML_TOKEN_NUMBER, start, line, column);
+
                 return;
             }
 
@@ -236,7 +242,8 @@ private:
                     advance();
                 }
 
-                addToken(QmlTokenKind::Number, start, line, column);
+                addToken(QML_TOKEN_NUMBER, start, line, column);
+
                 return;
             }
 
@@ -249,7 +256,8 @@ private:
                     advance();
                 }
 
-                addToken(QmlTokenKind::Number, start, line, column);
+                addToken(QML_TOKEN_NUMBER, start, line, column);
+
                 return;
             }
         }
@@ -286,7 +294,7 @@ private:
             advance();
         }
 
-        addToken(QmlTokenKind::Number, start, line, column);
+        addToken(QML_TOKEN_NUMBER, start, line, column);
     }
 
     void scanString(int start, int line, int column)
@@ -323,7 +331,7 @@ private:
             advance();
         }
 
-        addToken(QmlTokenKind::String, start, line, column);
+        addToken(QML_TOKEN_STRING, start, line, column);
 
         if (!closed) {
             addError(start, line, column, QStringLiteral("Unterminated string literal"));
@@ -358,7 +366,7 @@ private:
             advance();
         }
 
-        addToken(QmlTokenKind::TemplateString, start, line, column);
+        addToken(QML_TOKEN_TEMPLATE_STRING, start, line, column);
 
         if (!closed) {
             addError(start, line, column, QStringLiteral("Unterminated template string"));
@@ -374,7 +382,7 @@ private:
             advance();
         }
 
-        addToken(QmlTokenKind::Comment, start, line, column);
+        addToken(QML_TOKEN_COMMENT, start, line, column);
     }
 
     void scanBlockComment(int start, int line, int column)
@@ -395,22 +403,22 @@ private:
             advance();
         }
 
-        addToken(QmlTokenKind::Comment, start, line, column);
+        addToken(QML_TOKEN_COMMENT, start, line, column);
 
         if (!closed) {
             addError(start, line, column, QStringLiteral("Unterminated block comment"));
         }
     }
 
-    bool canStartRegex() const
+    bool canStartRegex(void) const
     {
-        if (m_result.tokens.isEmpty()) {
+        if (m_result.mTokens.isEmpty()) {
             return true;
         }
 
-        const QmlToken& previous = m_result.tokens.last();
+        const QmlToken& previous = m_result.mTokens.last();
 
-        if (previous.kind == QmlTokenKind::Identifier) {
+        if (previous.mKind == QML_TOKEN_IDENTIFIER) {
             const QString word = previous.text(m_source);
 
             static const QStringList keywords = { QStringLiteral("return"),     QStringLiteral("throw"), QStringLiteral("case"),
@@ -422,24 +430,25 @@ private:
             return keywords.contains(word);
         }
 
-        switch (previous.kind) {
-            case QmlTokenKind::Number:
-            case QmlTokenKind::String:
-            case QmlTokenKind::TemplateString:
-            case QmlTokenKind::RegexLiteral:
-            case QmlTokenKind::RightParen:
-            case QmlTokenKind::RightBracket:
-            case QmlTokenKind::RightBrace:
-            case QmlTokenKind::Dot:
-                return false;
+        switch (previous.mKind) {
+        case QML_TOKEN_NUMBER:
+        case QML_TOKEN_STRING:
+        case QML_TOKEN_TEMPLATE_STRING:
+        case QML_TOKEN_REGEX_LITERAL:
+        case QML_TOKEN_RIGHT_PAREN:
+        case QML_TOKEN_RIGHT_BRACKET:
+        case QML_TOKEN_RIGHT_BRACE:
+        case QML_TOKEN_DOT:
+            return false;
 
-            case QmlTokenKind::Operator: {
-                const QString op = previous.text(m_source);
-                return op != QStringLiteral("++") && op != QStringLiteral("--");
-            }
+        case QML_TOKEN_OPERATOR: {
+            const QString op = previous.text(m_source);
 
-            default:
-                return true;
+            return op != QStringLiteral("++") && op != QStringLiteral("--");
+        }
+
+        default:
+            return true;
         }
     }
 
@@ -503,53 +512,54 @@ private:
             advance();
         }
 
-        addToken(QmlTokenKind::RegexLiteral, start, line, column);
+        addToken(QML_TOKEN_REGEX_LITERAL, start, line, column);
 
         return true;
     }
 
     bool scanPunctuation(int start, int line, int column)
     {
-        QmlTokenKind kind;
+        QML_TOKEN_KIND kind;
 
         switch (current().unicode()) {
-            case '{':
-                kind = QmlTokenKind::LeftBrace;
-                break;
-            case '}':
-                kind = QmlTokenKind::RightBrace;
-                break;
-            case '[':
-                kind = QmlTokenKind::LeftBracket;
-                break;
-            case ']':
-                kind = QmlTokenKind::RightBracket;
-                break;
-            case '(':
-                kind = QmlTokenKind::LeftParen;
-                break;
-            case ')':
-                kind = QmlTokenKind::RightParen;
-                break;
-            case ':':
-                kind = QmlTokenKind::Colon;
-                break;
-            case ';':
-                kind = QmlTokenKind::Semicolon;
-                break;
-            case ',':
-                kind = QmlTokenKind::Comma;
-                break;
-            case '.':
-                kind = QmlTokenKind::Dot;
-                break;
-            default:
-                return false;
+        case '{':
+            kind = QML_TOKEN_LEFT_BRACE;
+            break;
+        case '}':
+            kind = QML_TOKEN_RIGHT_BRACE;
+            break;
+        case '[':
+            kind = QML_TOKEN_LEFT_BRACKET;
+            break;
+        case ']':
+            kind = QML_TOKEN_RIGHT_BRACKET;
+            break;
+        case '(':
+            kind = QML_TOKEN_LEFT_PAREN;
+            break;
+        case ')':
+            kind = QML_TOKEN_RIGHT_PAREN;
+            break;
+        case ':':
+            kind = QML_TOKEN_COLON;
+            break;
+        case ';':
+            kind = QML_TOKEN_SEMICOLON;
+            break;
+        case ',':
+            kind = QML_TOKEN_COMMA;
+            break;
+        case '.':
+            kind = QML_TOKEN_DOT;
+            break;
+        default:
+            return false;
         }
 
         advance();
 
         addToken(kind, start, line, column);
+
         return true;
     }
 
@@ -569,7 +579,7 @@ private:
                     advance();
                 }
 
-                addToken(QmlTokenKind::Operator, start, line, column);
+                addToken(QML_TOKEN_OPERATOR, start, line, column);
 
                 return true;
             }
@@ -578,7 +588,6 @@ private:
         return false;
     }
 
-private:
     const QString& m_source;
 
     int m_index = 0;
@@ -593,5 +602,8 @@ private:
 QmlLexResult QmlLexer::tokenize(const QString& source) const
 {
     Scanner scanner(source);
+
     return scanner.run();
 }
+
+}  // namespace QmlFormatSelection
