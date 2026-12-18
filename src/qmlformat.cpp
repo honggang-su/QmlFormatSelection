@@ -416,6 +416,49 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
             return t.mKind == QML_TOKEN_OPERATOR && t.text(source) == QLatin1String("?");
         };
 
+        // 判断一行是否以三目冒号结尾(形如 "cond ? val :"):
+        // 链式三目的下一级条件写在下一行, 行尾 ':' 表示表达式尚未结束.
+        const auto lineEndsWithTernaryColon = [&](int lineIndex) {
+            const QmlUnwrappedLine& ln = lineResult.mLines.at(lineIndex);
+            int last = -1;
+
+            for (int i = ln.mLastToken; i >= ln.mFirstToken && i >= 0; --i) {
+                const QML_TOKEN_KIND kind = lexResult.mTokens.at(i).mKind;
+
+                if (kind == QML_TOKEN_NEWLINE || kind == QML_TOKEN_COMMENT)
+                    continue;
+
+                last = i;
+                break;
+            }
+
+            if (last < 0 || lexResult.mTokens.at(last).mKind != QML_TOKEN_COLON)
+                return false;
+
+            int depth = 0;
+            bool hasQuestion = false;
+
+            for (int i = ln.mFirstToken; i <= last && i < lexResult.mTokens.size(); ++i) {
+                const QmlToken& token = lexResult.mTokens.at(i);
+
+                if (token.mKind == QML_TOKEN_LEFT_PAREN
+                    || token.mKind == QML_TOKEN_LEFT_BRACKET
+                    || token.mKind == QML_TOKEN_LEFT_BRACE) {
+                    ++depth;
+                } else if (token.mKind == QML_TOKEN_RIGHT_PAREN
+                           || token.mKind == QML_TOKEN_RIGHT_BRACKET
+                           || token.mKind == QML_TOKEN_RIGHT_BRACE) {
+                    --depth;
+                } else if (depth == 0
+                           && token.mKind == QML_TOKEN_OPERATOR
+                           && token.text(source) == QLatin1String("?")) {
+                    hasQuestion = true;
+                }
+            }
+
+            return hasQuestion;
+        };
+
         const auto isPropertyBindingLine = [&](int lineIndex) {
             const QmlUnwrappedLine& ln = lineResult.mLines.at(lineIndex);
 
@@ -486,6 +529,17 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
         while (firstLine > 0 && startsWithTernaryContinuation(firstLine)
                && (linePendingQuestions(firstLine - 1) > 0 || isPropertyBindingLine(firstLine - 1)
                    || isAssignmentOrReturnLine(firstLine - 1))) {
+            --firstLine;
+        }
+
+        // 行尾 ':' 的链式三目: 继续向下扩展, 覆盖后续各级条件行.
+        while (lastLine + 1 < lineResult.mLines.size()
+               && lineEndsWithTernaryColon(lastLine)) {
+            ++lastLine;
+        }
+
+        // 选区落在链式三目的中间/末级行时, 向上回溯到表达式首行.
+        while (firstLine > 0 && lineEndsWithTernaryColon(firstLine - 1)) {
             --firstLine;
         }
 
@@ -561,7 +615,40 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
                     && isContinuationOperator(last.text(source)));
         };
 
+        // 完整对象字面量元素行(如数组中的 `{ ... },`): 不按续行扩展.
+        const auto isObjectElementLine = [&](int index) {
+            if (index < 0 || index >= lineResult.mLines.size())
+                return false;
+
+            const QmlUnwrappedLine& ln = lineResult.mLines.at(index);
+
+            if (ln.mFirstToken < 0 || ln.mFirstToken >= lexResult.mTokens.size()
+                || lexResult.mTokens.at(ln.mFirstToken).mKind != QML_TOKEN_LEFT_BRACE) {
+                return false;
+            }
+
+            int depth = 0;
+
+            for (int i = ln.mFirstToken; i <= ln.mLastToken && i < lexResult.mTokens.size(); ++i) {
+                const QML_TOKEN_KIND kind = lexResult.mTokens.at(i).mKind;
+
+                if (kind == QML_TOKEN_LEFT_BRACE || kind == QML_TOKEN_LEFT_PAREN
+                    || kind == QML_TOKEN_LEFT_BRACKET) {
+                    ++depth;
+                } else if (kind == QML_TOKEN_RIGHT_BRACE || kind == QML_TOKEN_RIGHT_PAREN
+                           || kind == QML_TOKEN_RIGHT_BRACKET) {
+                    --depth;
+
+                    if (depth == 0 && kind == QML_TOKEN_RIGHT_BRACE)
+                        return true;
+                }
+            }
+
+            return false;
+        };
+
         while (firstLine > 0
+               && !isObjectElementLine(firstLine)
                && (lineStartsWithContinuation(firstLine)
                    || lineLeavesContinuation(firstLine - 1))) {
             --firstLine;
@@ -570,6 +657,7 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
         // 选区末行以续接 token 结尾(如 "else if (... &&") 时, 向下扩展
         // 覆盖续行(如 "result <= ... ) {"), 避免条件被拆断.
         while (lastLine + 1 < lineResult.mLines.size()
+               && !isObjectElementLine(lastLine)
                && lineLeavesContinuation(lastLine)) {
             ++lastLine;
         }
@@ -626,76 +714,6 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
         }
 
         rebuildSelectedLines();
-    }
-
-    /**
-     * 光标落在单行 Item 上时，自动向上/下探测连续的同构 Item
-     * （同类型、同属性名序列），把整组纳入选区，使引擎能生成对齐后的单行。
-     * 上下都不存在相同 Item 时不扩展，该孤立 Item 走普通流程展开成多行块。
-     */
-    {
-        int anchorHead = -1;
-        SingleItemShape anchor;
-
-        for (int h = 0; h <= lastLine; ++h) {
-            const SingleItemShape shape = parseSingleItemAt(h);
-
-            if (shape.mHead < 0)
-                continue;
-
-            if (shape.mHead <= lastLine && shape.mEnd >= firstLine) {
-                anchorHead = h;
-                anchor = shape;
-                break;
-            }
-        }
-
-        if (anchorHead >= 0) {
-            int groupFirstHead = anchorHead;
-            int groupLastEnd = anchor.mEnd;
-
-            // 向下合并紧邻且同构的 Item.
-            int cursor = anchor.mEnd;
-
-            while (cursor + 1 < lineResult.mLines.size()) {
-                const SingleItemShape next = parseSingleItemAt(cursor + 1);
-
-                if (next.mHead < 0 || next.mHead != cursor + 1
-                    || next.mType != anchor.mType || next.mFields != anchor.mFields) {
-                    break;
-                }
-
-                cursor = next.mEnd;
-                groupLastEnd = next.mEnd;
-            }
-
-            // 向上合并紧邻且同构的 Item.
-            while (groupFirstHead > 0) {
-                int prevHead = -1;
-                SingleItemShape prev;
-
-                for (int h = 0; h < groupFirstHead; ++h) {
-                    const SingleItemShape shape = parseSingleItemAt(h);
-
-                    if (shape.mHead >= 0 && shape.mEnd == groupFirstHead - 1) {
-                        prevHead = h;
-                        prev = shape;
-                        break;
-                    }
-                }
-
-                if (prevHead < 0 || prev.mType != anchor.mType
-                    || prev.mFields != anchor.mFields) {
-                    break;
-                }
-
-                groupFirstHead = prevHead;
-            }
-
-            firstLine = qMin(firstLine, groupFirstHead);
-            lastLine = qMax(lastLine, groupLastEnd);
-            rebuildSelectedLines();
-        }
     }
 
     if (selectedLineResult.mLines.isEmpty()) {
@@ -787,7 +805,8 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
     options.mIndentWidth = 4;
     options.mUseTabs = false;
 
-    const QmlFormatResult formatResult = engine.format(source, lexResult.mTokens, selectedLineResult, options);
+    const QmlFormatResult formatResult =
+        engine.format(source, lexResult.mTokens, selectedLineResult, options, &lineResult);
 
     if (!formatResult.mSuccess) {
         qDebug() << "QmlFormatEngine error:" << formatResult.mError;
@@ -832,7 +851,25 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
 
             const QString name = token.text(source);
 
-            return !name.isEmpty() && name.at(0).isUpper();
+            if (name.isEmpty() || !name.at(0).isUpper()) {
+                return false;
+            }
+
+            // Item 声明行必须带 '{', 排除 UpgradeService.upgradeParamsExit0()
+            // 这类大写开头的单例调用; 同时排除属性绑定与处理器.
+            bool hasBrace = false;
+
+            for (int i = ln.mFirstToken + 1; i <= ln.mLastToken && i < lexResult.mTokens.size(); ++i) {
+                const QML_TOKEN_KIND kind = lexResult.mTokens.at(i).mKind;
+
+                if (kind == QML_TOKEN_COLON || kind == QML_TOKEN_DOT)
+                    return false;
+
+                if (kind == QML_TOKEN_LEFT_BRACE)
+                    hasBrace = true;
+            }
+
+            return hasBrace;
         };
 
         const auto isClosingBraceLine = [&](int lineIndex) {
@@ -898,7 +935,23 @@ QList<QmlFormatEdit> QmlFormat::formatToEdits(const QString& source, int selecti
                 || (name.startsWith(QLatin1String("on")) && name.size() > 2 && name.at(2).isUpper());
         };
 
-        if (firstLine > 0 && startsNewBlock(firstLine) && isClosingBraceLine(firstLine - 1)
+        // 上方紧邻同构单行 Item 的结束 '}' 时, 不在其前补空行
+        // (同一组单行 Item 属于同一数组, 不应互相隔开).
+        bool prevIsSameSingleItem = false;
+
+        if (firstLine > 0 && parseSingleItemAt(firstLine).mHead == firstLine) {
+            for (int h = 0; h < firstLine; ++h) {
+                const SingleItemShape prev = parseSingleItemAt(h);
+
+                if (prev.mHead >= 0 && prev.mEnd == firstLine - 1) {
+                    prevIsSameSingleItem = true;
+                    break;
+                }
+            }
+        }
+
+        if (firstLine > 0 && startsNewBlock(firstLine) && !prevIsSameSingleItem
+            && isClosingBraceLine(firstLine - 1)
             && !hasBlankLineBetween(lineResult.mLines.at(firstLine - 1).mEndOffset,
                                     lineResult.mLines.at(firstLine).mStartOffset)) {
             formattedSegment.prepend(newline);

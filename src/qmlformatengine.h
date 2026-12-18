@@ -17,7 +17,8 @@ public:
     QmlFormatResult format(const QString& source,
                            const QVector<QmlToken>& tokens,
                            const QmlUnwrappedLineResult& lineResult,
-                           const QmlFormatOptions& options = QmlFormatOptions()) const;
+                           const QmlFormatOptions& options = QmlFormatOptions(),
+                           const QmlUnwrappedLineResult* contextLines = nullptr) const;
 
 private:
     QString detectNewline(const QString& source) const;

@@ -1,4 +1,6 @@
 #include <QtGlobal>
+#include <QHash>
+#include <QSet>
 #include <QStringList>
 
 #include "qmlformatengine.h"
@@ -239,6 +241,332 @@ HomogeneousItemAlignment buildHomogeneousItemAlignment(
     }
 
     return result;
+}
+
+struct HomogeneousObjectLine
+{
+    QString indent;
+    QStringList fieldTexts;
+    QStringList fieldNames;
+    QString suffix;
+    QString comment;
+};
+
+struct ObjectAlignment
+{
+    QVector<int> widths;
+    int commonCount = 0;
+};
+
+// 解析单行对象字面量元素(如 `{ "text": "C", "pos": ..., },`).
+bool parseHomogeneousObjectLine(const QString& line, HomogeneousObjectLine& out)
+{
+    out = HomogeneousObjectLine();
+
+    int start = 0;
+
+    while (start < line.size()
+           && (line.at(start) == QLatin1Char(' ')
+               || line.at(start) == QLatin1Char('\t'))) {
+        ++start;
+    }
+
+    if (start >= line.size() || line.at(start) != QLatin1Char('{'))
+        return false;
+
+    int close = -1;
+    int depth = 0;
+    bool inString = false;
+    QChar quote;
+    bool escaped = false;
+
+    for (int i = start; i < line.size(); ++i) {
+        const QChar ch = line.at(i);
+
+        if (inString) {
+            if (escaped)
+                escaped = false;
+            else if (ch == QLatin1Char('\\'))
+                escaped = true;
+            else if (ch == quote)
+                inString = false;
+
+            continue;
+        }
+
+        if (ch == QLatin1Char('"') || ch == QLatin1Char('\'')
+            || ch == QLatin1Char('`')) {
+            inString = true;
+            quote = ch;
+            continue;
+        }
+
+        if (ch == QLatin1Char('{') || ch == QLatin1Char('(')
+            || ch == QLatin1Char('[')) {
+            ++depth;
+            continue;
+        }
+
+        if (ch == QLatin1Char('}') || ch == QLatin1Char(')')
+            || ch == QLatin1Char(']')) {
+            if (ch == QLatin1Char('}') && depth == 1) {
+                close = i;
+                break;
+            }
+
+            --depth;
+            continue;
+        }
+    }
+
+    if (close < 0)
+        return false;
+
+    int p = close + 1;
+
+    while (p < line.size()
+           && (line.at(p) == QLatin1Char(' ')
+               || line.at(p) == QLatin1Char('\t'))) {
+        ++p;
+    }
+
+    if (p < line.size() && line.at(p) == QLatin1Char(',')) {
+        out.suffix = QStringLiteral(",");
+        ++p;
+    }
+
+    while (p < line.size()
+           && (line.at(p) == QLatin1Char(' ')
+               || line.at(p) == QLatin1Char('\t'))) {
+        ++p;
+    }
+
+    if (p < line.size()) {
+        if (!line.mid(p).startsWith(QLatin1String("//")))
+            return false;
+
+        out.comment = line.mid(p);
+    }
+
+    const auto appendField = [&](int from, int to, bool trailingComma) -> bool {
+        const QString segment = line.mid(from, to - from).trimmed();
+
+        if (segment.isEmpty())
+            return true;
+
+        int colon = -1;
+        int localDepth = 0;
+        bool localInString = false;
+        QChar localQuote;
+        bool localEscaped = false;
+
+        for (int i = 0; i < segment.size(); ++i) {
+            const QChar ch = segment.at(i);
+
+            if (localInString) {
+                if (localEscaped)
+                    localEscaped = false;
+                else if (ch == QLatin1Char('\\'))
+                    localEscaped = true;
+                else if (ch == localQuote)
+                    localInString = false;
+
+                continue;
+            }
+
+            if (ch == QLatin1Char('"') || ch == QLatin1Char('\'')
+                || ch == QLatin1Char('`')) {
+                localInString = true;
+                localQuote = ch;
+                continue;
+            }
+
+            if (ch == QLatin1Char('(') || ch == QLatin1Char('[')
+                || ch == QLatin1Char('{')) {
+                ++localDepth;
+                continue;
+            }
+
+            if (ch == QLatin1Char(')') || ch == QLatin1Char(']')
+                || ch == QLatin1Char('}')) {
+                --localDepth;
+                continue;
+            }
+
+            if (ch == QLatin1Char(':') && localDepth == 0) {
+                colon = i;
+                break;
+            }
+        }
+
+        if (colon <= 0 || colon + 1 >= segment.size())
+            return false;
+
+        const QString key = segment.left(colon).trimmed();
+
+        if (key.isEmpty())
+            return false;
+
+        out.fieldNames.append(key);
+        // 字段间的逗号必须保留(与分号一样作为列内容的一部分).
+        out.fieldTexts.append(trailingComma
+                                  ? segment + QLatin1Char(',')
+                                  : segment);
+
+        return true;
+    };
+
+    const int contentStart = start + 1;
+    int fieldStart = contentStart;
+    depth = 0;
+    inString = false;
+    escaped = false;
+
+    for (int i = contentStart; i < close; ++i) {
+        const QChar ch = line.at(i);
+
+        if (inString) {
+            if (escaped)
+                escaped = false;
+            else if (ch == QLatin1Char('\\'))
+                escaped = true;
+            else if (ch == quote)
+                inString = false;
+
+            continue;
+        }
+
+        if (ch == QLatin1Char('"') || ch == QLatin1Char('\'')
+            || ch == QLatin1Char('`')) {
+            inString = true;
+            quote = ch;
+            continue;
+        }
+
+        if (ch == QLatin1Char('(') || ch == QLatin1Char('[')
+            || ch == QLatin1Char('{')) {
+            ++depth;
+            continue;
+        }
+
+        if (ch == QLatin1Char(')') || ch == QLatin1Char(']')
+            || ch == QLatin1Char('}')) {
+            --depth;
+            continue;
+        }
+
+        if (ch == QLatin1Char(',') && depth == 0) {
+            if (!appendField(fieldStart, i, true))
+                return false;
+
+            fieldStart = i + 1;
+        }
+    }
+
+    if (!appendField(fieldStart, close, false))
+        return false;
+
+    if (out.fieldTexts.isEmpty())
+        return false;
+
+    out.indent = line.left(start);
+
+    return true;
+}
+
+// 两个对象行的字段名序列是否前缀兼容(较短者必须是较长者的前缀).
+bool objectFieldNamesCompatible(const QStringList& left, const QStringList& right)
+{
+    const int common = qMin(left.size(), right.size());
+
+    for (int i = 0; i < common; ++i) {
+        if (left.at(i) != right.at(i))
+            return false;
+    }
+
+    return true;
+}
+
+QStringList shorterFieldNames(const QStringList& left, const QStringList& right)
+{
+    return left.size() <= right.size() ? left : right;
+}
+
+QString alignedObjectLineText(const HomogeneousObjectLine& item,
+                              const QVector<int>& widths,
+                              int commonCount)
+{
+    QString text = item.indent + QLatin1String("{ ");
+
+    for (int c = 0; c < item.fieldTexts.size(); ++c) {
+        const QString& field = item.fieldTexts.at(c);
+        text += field;
+
+        if (c + 1 < item.fieldTexts.size()) {
+            int spaces = 1;
+
+            if (c < commonCount && c < widths.size())
+                spaces = qMax(1, widths.at(c) - field.size() + 1);
+
+            text += QString(spaces, QLatin1Char(' '));
+        }
+    }
+
+    text += QLatin1String(" }") + item.suffix;
+
+    if (!item.comment.isEmpty())
+        text += QLatin1String("  ") + item.comment;
+
+    return text;
+}
+
+// 连续同构的对象字面量元素行(数组元素)按字段列宽对齐.
+void alignHomogeneousObjectLines(QStringList& lines)
+{
+    int i = 0;
+
+    while (i < lines.size()) {
+        HomogeneousObjectLine first;
+
+        if (!parseHomogeneousObjectLine(lines.at(i), first)) {
+            ++i;
+            continue;
+        }
+
+        QVector<HomogeneousObjectLine> group;
+        group.append(first);
+        QStringList commonNames = first.fieldNames;
+
+        int j = i + 1;
+
+        while (j < lines.size()) {
+            HomogeneousObjectLine next;
+
+            if (!parseHomogeneousObjectLine(lines.at(j), next)
+                || !objectFieldNamesCompatible(commonNames, next.fieldNames)) {
+                break;
+            }
+
+            commonNames = shorterFieldNames(commonNames, next.fieldNames);
+            group.append(next);
+            ++j;
+        }
+
+        if (group.size() >= 2) {
+            const int commonCount = commonNames.size();
+            QVector<int> widths(commonCount, 0);
+
+            for (const HomogeneousObjectLine& item : group) {
+                for (int c = 0; c < commonCount && c < item.fieldTexts.size(); ++c)
+                    widths[c] = qMax(widths[c], item.fieldTexts.at(c).size());
+            }
+
+            for (int g = 0; g < group.size(); ++g)
+                lines[i + g] = alignedObjectLineText(group.at(g), widths, commonCount);
+        }
+
+        i = j;
+    }
 }
 
 // 统计一行内尚未闭合的三目 '?' 数量.
@@ -1178,7 +1506,8 @@ QmlFormatResult QmlFormatEngine::format(
     const QString& source,
     const QVector<QmlToken>& tokens,
     const QmlUnwrappedLineResult& lineResult,
-    const QmlFormatOptions& options) const
+    const QmlFormatOptions& options,
+    const QmlUnwrappedLineResult* contextLines) const
 {
     QmlFormatResult result;
 
@@ -1276,23 +1605,381 @@ QmlFormatResult QmlFormatEngine::format(
         buildHomogeneousItemAlignment(source, tokens, orderedLines,
                                       options.mIndentWidth);
 
-    for (int i = 0; i < orderedLines.size(); ++i) {
-        if (alignment.mSkipLines.contains(i))
-            continue;
+    // 上下文(整份文档)中同构单行 Item 的对齐产物: 按行首偏移索引,
+    // 只用于选中的行, 不改动选区外的 Item.
+    QHash<qint32, QString> contextItemPresets;
+    QSet<qint32> contextItemSkips;
 
-        const int presetIndex = alignment.mPresetLines.indexOf(i);
+    if (contextLines) {
+        const HomogeneousItemAlignment contextAlignment =
+            buildHomogeneousItemAlignment(source, tokens, contextLines->mLines,
+                                          options.mIndentWidth);
 
-        if (presetIndex >= 0) {
-            formattedLines.append(alignment.mPresetTexts.at(presetIndex));
-            continue;
+        for (int k = 0; k < contextAlignment.mPresetLines.size(); ++k) {
+            const int lineIndex = contextAlignment.mPresetLines.at(k);
+
+            if (lineIndex >= 0 && lineIndex < contextLines->mLines.size()) {
+                contextItemPresets.insert(
+                    contextLines->mLines.at(lineIndex).mStartOffset,
+                    contextAlignment.mPresetTexts.at(k));
+            }
         }
 
+        for (qint32 lineIndex : contextAlignment.mSkipLines) {
+            if (lineIndex >= 0 && lineIndex < contextLines->mLines.size())
+                contextItemSkips.insert(contextLines->mLines.at(lineIndex).mStartOffset);
+        }
+    }
+
+    // 对象字面量元素行的对齐列宽: 从整份文档上下文(选区内外)的连续同构对象行计算,
+    // 但只应用到当前选中的行, 不改动选区外的行.
+    QHash<qint32, ObjectAlignment> objectAlignments;
+
+    if (contextLines) {
+        const auto normalizedObjectLine = [&](const QmlUnwrappedLine& ln,
+                                              HomogeneousObjectLine& info) -> bool {
+            if (ln.mFirstToken < 0 || ln.mFirstToken >= tokens.size()
+                || tokens.at(ln.mFirstToken).mKind != QML_TOKEN_LEFT_BRACE) {
+                return false;
+            }
+
+            QString text = extractLineText(source, tokens, ln);
+
+            if (text.isEmpty() || text.contains(QLatin1Char('\n')))
+                return false;
+
+            text = normalizeBraceLine(source, tokens, ln);
+
+            return parseHomogeneousObjectLine(
+                makeIndent(ln.mIndentLevel, options) + text, info);
+        };
+
+        const QVector<QmlUnwrappedLine>& context = contextLines->mLines;
+        QVector<HomogeneousObjectLine> group;
+        QVector<qint32> groupOffsets;
+        QStringList groupCommonNames;
+
+        const auto flushGroup = [&]() {
+            if (group.size() >= 2) {
+                const int commonCount = groupCommonNames.size();
+                QVector<int> widths(commonCount, 0);
+
+                for (const HomogeneousObjectLine& item : group) {
+                    for (int c = 0; c < commonCount && c < item.fieldTexts.size(); ++c)
+                        widths[c] = qMax(widths[c], item.fieldTexts.at(c).size());
+                }
+
+                ObjectAlignment align;
+                align.widths = widths;
+                align.commonCount = commonCount;
+
+                for (qint32 offset : groupOffsets)
+                    objectAlignments.insert(offset, align);
+            }
+
+            group.clear();
+            groupOffsets.clear();
+            groupCommonNames.clear();
+        };
+
+        for (const QmlUnwrappedLine& ln : context) {
+            HomogeneousObjectLine info;
+
+            if (!normalizedObjectLine(ln, info)) {
+                flushGroup();
+                continue;
+            }
+
+            if (!group.isEmpty()
+                && !objectFieldNamesCompatible(groupCommonNames, info.fieldNames)) {
+                flushGroup();
+            }
+
+            if (group.isEmpty())
+                groupCommonNames = info.fieldNames;
+            else
+                groupCommonNames = shorterFieldNames(groupCommonNames, info.fieldNames);
+
+            group.append(info);
+            groupOffsets.append(ln.mStartOffset);
+        }
+
+        flushGroup();
+    }
+
+    // 多行函数调用中以 function 开头的 lambda 参数: 与调用首参对齐,
+    // 函数体相对 +indentWidth 缩进, 末尾 '}' 与 ')' 合并为 '})'.
+    struct LambdaArgumentContext
+    {
+        int mBaseLevel = 0;
+        int mBaseColumn = 0;
+    };
+
+    QVector<LambdaArgumentContext> lambdaContexts;
+    int lastClosedLambdaColumn = -1;
+
+    const auto isLambdaArgumentLine = [&](const QmlUnwrappedLine& ln) -> bool {
+        if (ln.mFirstToken < 0 || ln.mFirstToken >= tokens.size())
+            return false;
+
+        const QmlToken& first = tokens.at(ln.mFirstToken);
+
+        if (first.mKind != QML_TOKEN_IDENTIFIER
+            || first.text(source) != QLatin1String("function"))
+            return false;
+
+        for (int t = ln.mLastToken; t >= ln.mFirstToken && t >= 0 && t < tokens.size(); --t) {
+            const QML_TOKEN_KIND kind = tokens.at(t).mKind;
+
+            if (kind == QML_TOKEN_NEWLINE || kind == QML_TOKEN_COMMENT)
+                continue;
+
+            return kind == QML_TOKEN_LEFT_BRACE;
+        }
+
+        return false;
+    };
+
+    const auto isClosingBraceOnlyLine = [&](const QmlUnwrappedLine& ln) -> bool {
+        if (ln.mFirstToken < 0 || ln.mFirstToken >= tokens.size())
+            return false;
+
+        bool sawBrace = false;
+        bool sawCommaAfterBrace = false;
+
+        for (int t = ln.mFirstToken; t <= ln.mLastToken && t < tokens.size(); ++t) {
+            const QML_TOKEN_KIND kind = tokens.at(t).mKind;
+
+            if (kind == QML_TOKEN_NEWLINE || kind == QML_TOKEN_COMMENT)
+                continue;
+
+            if (sawBrace) {
+                // 闭合花括号后允许单个逗号(如 lambda 参数结束的 '},').
+                if (kind == QML_TOKEN_COMMA && !sawCommaAfterBrace) {
+                    sawCommaAfterBrace = true;
+                    continue;
+                }
+
+                return false;
+            }
+
+            if (kind != QML_TOKEN_RIGHT_BRACE)
+                return false;
+
+            sawBrace = true;
+        }
+
+        return sawBrace;
+    };
+
+    const auto rightParensOnlyText = [&](const QmlUnwrappedLine& ln, QString& out) -> bool {
+        out.clear();
+
+        if (ln.mFirstToken < 0 || ln.mFirstToken >= tokens.size())
+            return false;
+
+        for (int t = ln.mFirstToken; t <= ln.mLastToken && t < tokens.size(); ++t) {
+            const QmlToken& token = tokens.at(t);
+
+            if (token.mKind == QML_TOKEN_NEWLINE || token.mKind == QML_TOKEN_COMMENT)
+                continue;
+
+            if (token.mKind != QML_TOKEN_RIGHT_PAREN)
+                return false;
+
+            out += token.text(source);
+        }
+
+        return !out.isEmpty();
+    };
+
+    const auto findOpenParenColumn = [&]() -> int {
+        int balance = 0;
+
+        for (int li = formattedLines.size() - 1; li >= 0; --li) {
+            const QString& text = formattedLines.at(li);
+
+            if (text.trimmed().isEmpty())
+                continue;
+
+            QVector<int> parenPositions;
+            bool inString = false;
+            QChar quote;
+            bool escaped = false;
+
+            for (int p = 0; p < text.size(); ++p) {
+                const QChar ch = text.at(p);
+
+                if (inString) {
+                    if (escaped)
+                        escaped = false;
+                    else if (ch == QLatin1Char('\\'))
+                        escaped = true;
+                    else if (ch == quote)
+                        inString = false;
+
+                    continue;
+                }
+
+                if (ch == QLatin1Char('"') || ch == QLatin1Char('\'')
+                    || ch == QLatin1Char('`')) {
+                    inString = true;
+                    quote = ch;
+                    continue;
+                }
+
+                if (ch == QLatin1Char('/') && p + 1 < text.size()
+                    && text.at(p + 1) == QLatin1Char('/'))
+                    break;
+
+                if (ch == QLatin1Char('(') || ch == QLatin1Char(')'))
+                    parenPositions.append(p);
+            }
+
+            for (int k = parenPositions.size() - 1; k >= 0; --k) {
+                const int pos = parenPositions.at(k);
+
+                if (text.at(pos) == QLatin1Char(')')) {
+                    ++balance;
+                } else if (balance > 0) {
+                    --balance;
+                } else {
+                    return pos + 1;
+                }
+            }
+        }
+
+        return -1;
+    };
+
+    // 基于完整文档上下文预计算 lambda 相关行的对齐列(按行首偏移索引),
+    // 使选中任意一行(函数体/闭合行)都能拿到与调用首参一致的对齐列,
+    // 既不依赖选区内渲染顺序, 也不改动选区外的行.
+    QHash<qint32, int> lambdaAlignColumns;
+    QSet<qint32> lambdaCloseLines;
+
+    if (contextLines) {
+        const QVector<QmlUnwrappedLine>& ctxLines = contextLines->mLines;
+        int bracketDepth = 0;
+
+        for (int k = 0; k < ctxLines.size(); ++k) {
+            const QmlUnwrappedLine& ctxLine = ctxLines.at(k);
+
+            int sourceColumn = 0;
+
+            for (int p = ctxLine.mStartOffset - 1;
+                 p >= 0 && source.at(p) != QLatin1Char('\n'); --p) {
+                if (source.at(p) != QLatin1Char(' ')
+                    && source.at(p) != QLatin1Char('\t')) {
+                    break;
+                }
+
+                ++sourceColumn;
+            }
+
+            // 处于未闭合圆括号内的行(跨行函数调用的参数/函数体/闭合行),
+            // 其源码缩进已按调用首参列对齐, 直接沿用可保证幂等与选中任意行一致.
+            if (bracketDepth > 0) {
+                lambdaAlignColumns.insert(ctxLine.mStartOffset, sourceColumn);
+            }
+
+            // 统计本行圆括号/方括号的净变化(忽略字符串与注释).
+            bool inString = false;
+            QChar quote;
+            bool escaped = false;
+
+            for (int t = ctxLine.mFirstToken;
+                 t <= ctxLine.mLastToken && t < tokens.size(); ++t) {
+                const QmlToken& token = tokens.at(t);
+
+                if (token.mKind == QML_TOKEN_COMMENT)
+                    continue;
+
+                const QString text = token.text(source);
+
+                for (int c = 0; c < text.size(); ++c) {
+                    const QChar ch = text.at(c);
+
+                    if (inString) {
+                        if (escaped)
+                            escaped = false;
+                        else if (ch == QLatin1Char('\\'))
+                            escaped = true;
+                        else if (ch == quote)
+                            inString = false;
+
+                        continue;
+                    }
+
+                    if (ch == QLatin1Char('"') || ch == QLatin1Char('\'')
+                        || ch == QLatin1Char('`')) {
+                        inString = true;
+                        quote = ch;
+                        continue;
+                    }
+
+                    if (ch == QLatin1Char('(') || ch == QLatin1Char('['))
+                        ++bracketDepth;
+                    else if (ch == QLatin1Char(')') || ch == QLatin1Char(']'))
+                        bracketDepth = qMax(0, bracketDepth - 1);
+                }
+            }
+
+            // 闭合行(如 '})' 或 '},' 结尾)标记其下一行纯 ')' 需要合并.
+            if (isClosingBraceOnlyLine(ctxLine) && k + 1 < ctxLines.size()) {
+                QString parensText;
+
+                if (rightParensOnlyText(ctxLines.at(k + 1), parensText))
+                    lambdaCloseLines.insert(ctxLine.mStartOffset);
+            }
+        }
+    }
+
+    for (int i = 0; i < orderedLines.size(); ++i) {
         const QmlUnwrappedLine& line = orderedLines.at(i);
+
+        if (contextLines) {
+            if (contextItemSkips.contains(line.mStartOffset))
+                continue;
+
+            const auto presetIt = contextItemPresets.constFind(line.mStartOffset);
+
+            if (presetIt != contextItemPresets.constEnd()) {
+                formattedLines.append(presetIt.value());
+                continue;
+            }
+        } else {
+            if (alignment.mSkipLines.contains(i))
+                continue;
+
+            const int presetIndex = alignment.mPresetLines.indexOf(i);
+
+            if (presetIndex >= 0) {
+                formattedLines.append(alignment.mPresetTexts.at(presetIndex));
+                continue;
+            }
+        }
+
         QString lineText =
             extractLineText(source, tokens, line);
 
         if (lineText.isEmpty())
             continue;
+
+        // 紧跟 lambda 结束 '}' 的 ')' 行合并为 '})'.
+        if (lastClosedLambdaColumn >= 0) {
+            QString parensText;
+
+            if (rightParensOnlyText(line, parensText)
+                && !formattedLines.isEmpty()
+                && formattedLines.last().trimmed() == QLatin1String("}")) {
+                formattedLines.last() += parensText;
+                lastClosedLambdaColumn = -1;
+                continue;
+            }
+
+            lastClosedLambdaColumn = -1;
+        }
 
         // 独立的 // 注释若与上一个逻辑行处于同一物理行(典型: '{' 后的
         // flushLine 把 "Item {  // 注释" 拆成两行), 应作为行尾注释并回上一行.
@@ -1405,8 +2092,42 @@ QmlFormatResult QmlFormatEngine::format(
             }
         }
 
-        const QString indent =
-            makeIndent(line.mIndentLevel, options);
+        QString indent = makeIndent(line.mIndentLevel, options);
+
+        // 用上下文预计算的对齐列覆盖 lambda 相关行的缩进;
+        // 未预计算到时(如无上下文)回退到 findOpenParenColumn 的旧逻辑.
+        const auto lambdaColumnIt = lambdaAlignColumns.constFind(line.mStartOffset);
+
+        if (lambdaColumnIt != lambdaAlignColumns.constEnd()) {
+            indent = QString(lambdaColumnIt.value(), QLatin1Char(' '));
+
+            if (lambdaCloseLines.contains(line.mStartOffset))
+                lastClosedLambdaColumn = lambdaColumnIt.value();
+        } else if (contextLines == nullptr && isLambdaArgumentLine(line)) {
+            const int column = findOpenParenColumn();
+
+            if (column > 0) {
+                LambdaArgumentContext context;
+                context.mBaseLevel = line.mIndentLevel;
+                context.mBaseColumn = column;
+                lambdaContexts.append(context);
+                indent = QString(column, QLatin1Char(' '));
+            }
+        } else if (contextLines == nullptr && !lambdaContexts.isEmpty()) {
+            const LambdaArgumentContext& context = lambdaContexts.last();
+
+            if (line.mIndentLevel > context.mBaseLevel) {
+                indent = QString(context.mBaseColumn
+                                 + (line.mIndentLevel - context.mBaseLevel)
+                                       * options.mIndentWidth,
+                                 QLatin1Char(' '));
+            } else if (line.mIndentLevel == context.mBaseLevel
+                       && isClosingBraceOnlyLine(line)) {
+                indent = QString(context.mBaseColumn, QLatin1Char(' '));
+                lastClosedLambdaColumn = context.mBaseColumn;
+                lambdaContexts.removeLast();
+            }
+        }
 
         /**
          * 行首注释与上方代码之间固定空一行(代码块首行除外):
@@ -1520,17 +2241,36 @@ QmlFormatResult QmlFormatEngine::format(
             formattedLines.append(
                 expandControlLine(lineText, indent, options));
         } else {
-            // 三目表达式: 统一处理 '?' / ':' 的对齐, 断行与计算式括号.
-            const QStringList ternaryLines =
-                formatTernaryLine(source, tokens, line, options);
+            // 对象字面量元素行: 有上下文列宽时按同构组的列宽对齐(仅改选中行).
+            QString alignedObjectLine;
+            const ObjectAlignment objectAlign =
+                objectAlignments.value(line.mStartOffset);
 
-            if (!ternaryLines.isEmpty()) {
-                for (const QString& ternaryLine : ternaryLines)
-                    formattedLines.append(ternaryLine);
+            if (objectAlign.commonCount > 0) {
+                HomogeneousObjectLine info;
+
+                if (parseHomogeneousObjectLine(indent + lineText, info)
+                    && info.fieldTexts.size() >= objectAlign.commonCount) {
+                    alignedObjectLine = alignedObjectLineText(
+                        info, objectAlign.widths, objectAlign.commonCount);
+                }
+            }
+
+            if (!alignedObjectLine.isEmpty()) {
+                formattedLines.append(alignedObjectLine);
             } else {
-                // 通用按列宽换行: 超宽时在合适断点拆行.
-                for (const QString& wrappedLine : wrapTextLine(lineText, indent))
-                    formattedLines.append(wrappedLine);
+                // 三目表达式: 统一处理 '?' / ':' 的对齐, 断行与计算式括号.
+                const QStringList ternaryLines =
+                    formatTernaryLine(source, tokens, line, options);
+
+                if (!ternaryLines.isEmpty()) {
+                    for (const QString& ternaryLine : ternaryLines)
+                        formattedLines.append(ternaryLine);
+                } else {
+                    // 通用按列宽换行: 超宽时在合适断点拆行.
+                    for (const QString& wrappedLine : wrapTextLine(lineText, indent))
+                        formattedLines.append(wrappedLine);
+                }
             }
         }
 
@@ -1572,6 +2312,11 @@ QmlFormatResult QmlFormatEngine::format(
                 formattedLines.append(QString());
         }
     }
+
+    // 无上下文时(整段独立格式化), 连续同构对象元素行按字段列宽对齐;
+    // 有上下文时已在逐行渲染时按上下文列宽对齐(仅改选中行).
+    if (!contextLines)
+        alignHomogeneousObjectLines(formattedLines);
 
     // 单行 body 的信号处理器去掉花括号, body 直接跟在 ':' 后.
     collapseSingleLineHandlers(formattedLines);
@@ -1682,7 +2427,11 @@ bool QmlFormatEngine::isItemDeclaration(
     if (name.isEmpty() || !name.at(0).isUpper())
         return false;
 
-    // 排除属性绑定与处理器: Component.onCompleted / Xxx.onYyy: 不是 Item 声明.
+    // 排除属性绑定与处理器: Component.onCompleted / Xxx.onYyy: 不是 Item 声明;
+    // Item 声明行必须带 '{', 排除 UpgradeService.upgradeParamsExit0()
+    // 这类大写开头的单例调用.
+    bool hasBrace = false;
+
     for (int i = line.mFirstToken + 1;
          i <= line.mLastToken && i < tokens.size(); ++i) {
 
@@ -1690,9 +2439,12 @@ bool QmlFormatEngine::isItemDeclaration(
 
         if (kind == QML_TOKEN_COLON || kind == QML_TOKEN_DOT)
             return false;
+
+        if (kind == QML_TOKEN_LEFT_BRACE)
+            hasBrace = true;
     }
 
-    return true;
+    return hasBrace;
 }
 
 bool QmlFormatEngine::isFunctionDeclaration(
@@ -2569,6 +3321,53 @@ QVector<QmlUnwrappedLine> QmlFormatEngine::mergeWrapContinuationLines(
                 canMerge = false;
             }
 
+            // 以 function 开头的 lambda 参数行保持独立, 不与调用首行合并.
+            if (first.mKind == QML_TOKEN_IDENTIFIER
+                && firstText == QLatin1String("function")) {
+                canMerge = false;
+            }
+
+            // 上一行以 '}' 或 '},' 结尾(如 lambda 参数结束)时不合并后续行:
+            // 后续参数本就是源码中的独立行, 合并不符合源码排版且破坏对齐.
+            {
+                int lastIndex = -1;
+
+                for (int i = target.mLastToken;
+                     i >= target.mFirstToken && i >= 0 && i < tokens.size(); --i) {
+                    const QML_TOKEN_KIND kind = tokens.at(i).mKind;
+
+                    if (kind == QML_TOKEN_NEWLINE || kind == QML_TOKEN_COMMENT)
+                        continue;
+
+                    lastIndex = i;
+                    break;
+                }
+
+                if (lastIndex >= 0) {
+                    if (tokens.at(lastIndex).mKind == QML_TOKEN_COMMA) {
+                        for (int i = lastIndex - 1;
+                             i >= target.mFirstToken && i >= 0 && i < tokens.size(); --i) {
+                            const QML_TOKEN_KIND kind = tokens.at(i).mKind;
+
+                            if (kind == QML_TOKEN_NEWLINE || kind == QML_TOKEN_COMMENT)
+                                continue;
+
+                            lastIndex = i;
+                            break;
+                        }
+                    }
+
+                    if (tokens.at(lastIndex).mKind == QML_TOKEN_RIGHT_BRACE)
+                        canMerge = false;
+                }
+            }
+
+            // 以 '{' 开头的完整对象字面量行(如数组对象元素)不并入其它行.
+            if (target.mFirstToken >= 0 && target.mFirstToken < tokens.size()
+                && tokens.at(target.mFirstToken).mKind == QML_TOKEN_LEFT_BRACE) {
+                canMerge = false;
+            }
+
             int collectionDepth = 0;
 
             for (int i = target.mFirstToken;
@@ -2891,9 +3690,7 @@ QStringList QmlFormatEngine::formatTernaryLine(
 
     QStringList result;
     int falseStart = colonPos + 1;
-    bool isChain = false;
     QString linePrefix = indent + bindingPrefix;
-    const int conditionColumn = linePrefix.size();
 
     while (true) {
         const SegmentResult condition =
@@ -2937,29 +3734,27 @@ QStringList QmlFormatEngine::formatTernaryLine(
             + trueBranch.text;
 
         if (hasNested) {
-            // 链式三目: 本行以 ':' 收尾, 下一行是新的条件三目.
-            line += QLatin1String(" :");
+            // 含子三目: ':' 后的子三目无条件换行, 换行的 ':' 作行首
+            // 与本级 '?' 对齐, 子三目紧跟其后.
             result.append(line);
 
-            // 新条件与首个条件左对齐.
-            linePrefix = QString(conditionColumn, QLatin1Char(' '));
+            linePrefix = QString(questionColumn, QLatin1Char(' '))
+                + QLatin1String(": ");
             conditionStartPos = falseStart;
             questionPos = nestedQuestion;
             colonPos = nestedColon;
             falseStart = colonPos + 1;
-            isChain = true;
             continue;
         }
 
-        // 末级三目: '?' 与真分支同行; ':' 作为行首与 '?' 对齐,
-        // 假分支跟在 ':' 后. 链式的末级始终换行, 单级仅在整行超过列宽时换行.
+        // 不含子三目: 按每行最大列数判定是否换行; 换行时 ':' 作行首
+        // 与本级 '?' 对齐, 假分支跟在 ':' 后.
         const QString falseText = falseBranch.text;
 
         const int singleLineWidth =
             line.size() + 3 + falseText.size();  // " : " + falseText
         const bool wrapToNextLine =
-            isChain
-            || singleLineWidth > kMaxColumnWidth;
+            singleLineWidth > kMaxColumnWidth;
 
         if (wrapToNextLine) {
             result.append(line);
@@ -3250,11 +4045,17 @@ QString QmlFormatEngine::normalizeBraceLine(
     if (firstBrace < 0)
         return normalizeOperators(source, tokens, line);
 
-    QmlUnwrappedLine beforeBrace = line;
-    beforeBrace.mLastToken = firstBrace - 1;
-    QString result = normalizeOperators(source, tokens, beforeBrace);
+    QString result;
 
-    result += QLatin1String(" {");
+    if (firstBrace == line.mFirstToken) {
+        // 行首即为 '{'(如对象字面量元素行), 不加前导空格.
+        result = QLatin1String("{");
+    } else {
+        QmlUnwrappedLine beforeBrace = line;
+        beforeBrace.mLastToken = firstBrace - 1;
+        result = normalizeOperators(source, tokens, beforeBrace)
+            + QLatin1String(" {");
+    }
 
     QmlUnwrappedLine afterBrace = line;
     afterBrace.mFirstToken = firstBrace + 1;

@@ -95,6 +95,60 @@ bool isArrayLiteralOpen(const QString& source, const QVector<QmlToken>& tokens, 
     return false;
 }
 
+// 判断数组字面量是否为"跨行的对象字面量数组":
+// 数组内有换行, 且顶层元素全部是对象字面量, 每个元素各占一行.
+// 这类数组保持多行结构(每个对象一行), 不做合并成一行的处理.
+bool isMultilineObjectArray(const QVector<QmlToken>& tokens,
+                            const QmlParseResult& parseResult,
+                            int bracketIndex)
+{
+    const int closeIndex = matchingPairAt(parseResult, bracketIndex);
+
+    if (closeIndex <= bracketIndex)
+        return false;
+
+    bool hasNewline = false;
+    bool expectElementStart = true;
+    int elementCount = 0;
+    int depth = 0;
+
+    for (int i = bracketIndex + 1; i < closeIndex; ++i) {
+        const QmlToken& token = tokens.at(i);
+
+        if (token.mKind == QML_TOKEN_NEWLINE) {
+            hasNewline = true;
+            continue;
+        }
+
+        if (token.mKind == QML_TOKEN_COMMENT)
+            continue;
+
+        if (depth == 0 && expectElementStart) {
+            if (token.mKind != QML_TOKEN_LEFT_BRACE
+                || braceKindAt(parseResult, i) != JAVA_SCRIPT_OBJECT) {
+                return false;
+            }
+
+            expectElementStart = false;
+            ++elementCount;
+        }
+
+        if (token.mKind == QML_TOKEN_LEFT_BRACE
+            || token.mKind == QML_TOKEN_LEFT_PAREN
+            || token.mKind == QML_TOKEN_LEFT_BRACKET) {
+            ++depth;
+        } else if (token.mKind == QML_TOKEN_RIGHT_BRACE
+                   || token.mKind == QML_TOKEN_RIGHT_PAREN
+                   || token.mKind == QML_TOKEN_RIGHT_BRACKET) {
+            --depth;
+        } else if (depth == 0 && token.mKind == QML_TOKEN_COMMA) {
+            expectElementStart = true;
+        }
+    }
+
+    return hasNewline && elementCount >= 2;
+}
+
 struct SwitchContext {
     int braceToken = -1;
     int baseIndent = 0;
@@ -117,8 +171,10 @@ QmlUnwrappedLineResult QmlUnwrappedLineBuilder::build(const QString& source,
 
     int indentLevel = 0;
     int parenDepth = 0;
+    int delimiterDepth = 0;
 
     QVector<int> arrayPairs;
+    QVector<int> objectArrayDepths;
     QVector<SwitchContext> switchStack;
 
     const auto flushLine = [&]() {
@@ -161,6 +217,10 @@ QmlUnwrappedLineResult QmlUnwrappedLineBuilder::build(const QString& source,
         if (token.mKind == QML_TOKEN_NEWLINE) {
             if (arrayPairs.isEmpty() || currentLine.mContainsComment) {
                 flushLine();
+            } else if (!objectArrayDepths.isEmpty()
+                       && delimiterDepth == objectArrayDepths.last()) {
+                // 跨行对象数组: 顶层元素各自成行.
+                flushLine();
             }
 
             continue;
@@ -180,6 +240,7 @@ QmlUnwrappedLineResult QmlUnwrappedLineBuilder::build(const QString& source,
         if (token.mKind == QML_TOKEN_LEFT_PAREN) {
             appendToken(i);
             ++parenDepth;
+            ++delimiterDepth;
             continue;
         }
 
@@ -187,6 +248,7 @@ QmlUnwrappedLineResult QmlUnwrappedLineBuilder::build(const QString& source,
         if (token.mKind == QML_TOKEN_RIGHT_PAREN) {
             appendToken(i);
             parenDepth = qMax(0, parenDepth - 1);
+            delimiterDepth = qMax(0, delimiterDepth - 1);
             continue;
         }
 
@@ -202,10 +264,14 @@ QmlUnwrappedLineResult QmlUnwrappedLineBuilder::build(const QString& source,
             }
 
             appendToken(i);
+            ++delimiterDepth;
 
             if (pair > i && isArrayLiteralOpen(source, tokens, i)) {
                 arrayPairs.append(i);
                 ++indentLevel;
+
+                if (isMultilineObjectArray(tokens, parseResult, i))
+                    objectArrayDepths.append(delimiterDepth);
             }
 
             continue;
@@ -220,11 +286,18 @@ QmlUnwrappedLineResult QmlUnwrappedLineBuilder::build(const QString& source,
                     flushLine();
                 }
 
+                if (!objectArrayDepths.isEmpty()
+                    && objectArrayDepths.last() == delimiterDepth) {
+                    objectArrayDepths.removeLast();
+                }
+
                 --indentLevel;
                 arrayPairs.removeOne(pair);
+                delimiterDepth = qMax(0, delimiterDepth - 1);
                 appendToken(i);
             } else {
                 appendToken(i);
+                delimiterDepth = qMax(0, delimiterDepth - 1);
             }
 
             continue;
@@ -243,6 +316,7 @@ QmlUnwrappedLineResult QmlUnwrappedLineBuilder::build(const QString& source,
             }
 
             appendToken(i);
+            ++delimiterDepth;
 
             const QML_BRACE_KIND kind = braceKindAt(parseResult, i);
 
@@ -285,12 +359,14 @@ QmlUnwrappedLineResult QmlUnwrappedLineBuilder::build(const QString& source,
                     }
 
                     --indentLevel;
+                    delimiterDepth = qMax(0, delimiterDepth - 1);
                     appendToken(i);
                     continue;
                 }
 
                 flushLine();
                 --indentLevel;
+                delimiterDepth = qMax(0, delimiterDepth - 1);
                 appendToken(i);
                 flushLine();
                 continue;
@@ -299,6 +375,7 @@ QmlUnwrappedLineResult QmlUnwrappedLineBuilder::build(const QString& source,
             flushLine();
             appendToken(i);
             flushLine();
+            delimiterDepth = qMax(0, delimiterDepth - 1);
             continue;
         }
 
