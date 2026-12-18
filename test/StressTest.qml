@@ -11,6 +11,12 @@ Item {
     property int count: 0
     readonly property string t2: qsTr("压力  测试")
 
+    // 相等/不等判定: == -> ===, != -> !== (属性绑定路径)
+    property bool looseEq: count == 0
+    property bool looseNe: count != 0
+    property bool strictEq: count === 0
+    property bool strictNe: count !== 0
+
     width: 1280
     height: 800
     visible: true
@@ -80,5 +86,30 @@ Item {
         }
 
         var fn = (x) => { return x * 2 }
+    }
+
+    // 相等/不等判定: == -> ===, != -> !==;
+    // =, >=, <=, =>, ===, !== 保持不变 (语句 / 三目路径)
+    function checkEquality() {
+        var isEq = a == b
+        var isNe = a != b
+        var isStrictEq = a === b
+        var isStrictNe = a !== b
+        var isGe = a >= b
+        var isLe = a <= b
+        var assigned = a
+        var arrow = (x) => x * 2
+        var ternary = a == b ? 1 : 2
+
+        if (a != b) {
+            console.log("neq")
+        } else if (a === b) {
+            console.log("strict-eq")
+        }
+
+        var dec = --count
+        var inc = ++count
+        count--
+        count++
     }
 }

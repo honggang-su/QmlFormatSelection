@@ -161,6 +161,18 @@ bool isValueLikeKind(QML_TOKEN_KIND kind)
         || kind == QML_TOKEN_RIGHT_BRACE;
 }
 
+// 相等/不等判定强制使用类型检查: == -> ===, != -> !== (规则暂时停用, 取消下面注释即可恢复).
+QString strictEqualityOperator(const QString& text)
+{
+    //// if (text == QLatin1String("=="))
+    ////     return QStringLiteral("===");
+
+    //// if (text == QLatin1String("!="))
+    ////     return QStringLiteral("!==");
+
+    return text;
+}
+
 struct RenderEntry
 {
     QML_TOKEN_KIND mKind = QML_TOKEN_UNKNOWN;
@@ -181,7 +193,7 @@ QVector<RenderEntry> buildEntries(
 
         RenderEntry entry;
         entry.mKind = token.mKind;
-        entry.text = token.text(source);
+        entry.text = strictEqualityOperator(token.text(source));
         entries.append(entry);
     }
 
@@ -854,6 +866,29 @@ QmlFormatResult QmlFormatEngine::format(
             && (formattedLines.last().trimmed() == QLatin1String("}")
                 || previousLineWasHandler)) {
             formattedLines.append(QString());
+        }
+
+        // 保留源码中相邻逻辑行之间已有的空行.
+        // 空行不产生逻辑行, 需按源码偏移补回, 避免选区格式化后空行丢失.
+        if (i > 0
+            && !formattedLines.isEmpty()
+            && !formattedLines.last().isEmpty()) {
+            const QmlUnwrappedLine& prevLine = orderedLines.at(i - 1);
+
+            if (prevLine.mEndOffset >= 0
+                && prevLine.mEndOffset <= line.mStartOffset
+                && line.mStartOffset <= source.size()) {
+                int newlineCount = 0;
+
+                for (int p = prevLine.mEndOffset;
+                     p < line.mStartOffset; ++p) {
+                    if (source.at(p) == QLatin1Char('\n'))
+                        ++newlineCount;
+                }
+
+                if (newlineCount >= 2)
+                    formattedLines.append(QString());
+            }
         }
 
         // if/for/while 单行无花括号: 展开为带 {} 的多行.
@@ -1635,6 +1670,7 @@ QString QmlFormatEngine::normalizeOperators(
     bool first = true;
     bool spaceBefore = false;  // 上一 token 要求下一 token 前留空格
     bool previousIsOperator = false;
+    bool previousIsPrefixIncDec = false;  // 上一 token 是前缀 ++/--, 操作数前不留空格
     QML_TOKEN_KIND previousKind = QML_TOKEN_UNKNOWN;
     QString previousText;
     bool seenQuestion = false;
@@ -1647,7 +1683,7 @@ QString QmlFormatEngine::normalizeOperators(
         if (token.mKind == QML_TOKEN_NEWLINE)
             continue;
 
-        const QString text = token.text(source);
+        const QString text = strictEqualityOperator(token.text(source));
         if (text.isEmpty())
             continue;
 
@@ -1733,8 +1769,9 @@ QString QmlFormatEngine::normalizeOperators(
             result = text;
             first = false;
         } else {
-            if (previousIsOperator || controlParen
-                || (spaceBefore && !attachBefore)) {
+            if (!previousIsPrefixIncDec
+                && (previousIsOperator || controlParen
+                    || (spaceBefore && !attachBefore))) {
                 result += QLatin1Char(' ');
             }
 
@@ -1759,6 +1796,9 @@ QString QmlFormatEngine::normalizeOperators(
         }
 
         previousIsOperator = isOperator;
+        previousIsPrefixIncDec =
+            (text == QLatin1String("++") || text == QLatin1String("--"))
+            && !isPostfixIncDec;
         previousKind = token.mKind;
         previousText = text;
 
@@ -2299,6 +2339,8 @@ QString QmlFormatEngine::rebuildPropertyLine(
     bool first = true;
     bool seenFirstColon = false;
     bool seenQuestion = false;
+    bool previousIsPrefixIncDec = false;
+    QML_TOKEN_KIND previousKind = QML_TOKEN_UNKNOWN;
 
     for (int i = line.mFirstToken;
          i <= line.mLastToken && i < tokens.size(); ++i) {
@@ -2308,7 +2350,7 @@ QString QmlFormatEngine::rebuildPropertyLine(
         if (token.mKind == QML_TOKEN_NEWLINE)
             continue;
 
-        const QString text = token.text(source);
+        const QString text = strictEqualityOperator(token.text(source));
         if (text.isEmpty())
             continue;
 
@@ -2339,6 +2381,9 @@ QString QmlFormatEngine::rebuildPropertyLine(
         if (first) {
             result = text;
             first = false;
+        } else if (previousIsPrefixIncDec) {
+            // 前缀 ++/-- 与操作数之间不留空格.
+            result += text;
         } else if (text == QLatin1String(".")
                    || previous == QLatin1String(".")) {
             // 点链两侧不加空格
@@ -2384,6 +2429,10 @@ QString QmlFormatEngine::rebuildPropertyLine(
         if (text == QLatin1String("?"))
             seenQuestion = true;
 
+        previousIsPrefixIncDec =
+            (text == QLatin1String("++") || text == QLatin1String("--"))
+            && !isValueLikeKind(previousKind);
+        previousKind = token.mKind;
         previous = text;
     }
 
